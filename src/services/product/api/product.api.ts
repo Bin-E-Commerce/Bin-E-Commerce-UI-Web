@@ -10,6 +10,10 @@ import type {
     PublicProduct,
     ShopCatalogSummary,
 } from '../types/product.types';
+import type {
+    ProductImageSearchParams,
+    ProductImageSearchResponse,
+} from '../types/product-image-search.types';
 import authorizedAxios from '@/utils/authorizedAxios';
 import publicAxios from '@/utils/publicAxios';
 
@@ -19,6 +23,39 @@ export const productService = {
         publicAxios
             .get<PaginatedProductResponse<PublicProduct>>(
                 `${API_VERSION}/products`,
+                { params, signal },
+            )
+            .then((response) => response.data),
+
+    // Gửi một ảnh raw đúng lúc khách chủ động tìm; body không được chuyển thành JSON hoặc lưu ở Web.
+    // Timeout riêng bao trùm tạo vector, truy vấn Qdrant và lấy dữ liệu catalog trong giới hạn Gateway.
+    searchProductsByImage: (
+        image: File,
+        params: ProductImageSearchParams,
+        signal?: AbortSignal,
+    ) =>
+        publicAxios
+            .post<ProductImageSearchResponse>(
+                `${API_VERSION}/products/image-searches`,
+                image,
+                {
+                    params,
+                    signal,
+                    timeout: 30_000,
+                    headers: { 'Content-Type': image.type },
+                },
+            )
+            .then((response) => response.data),
+
+    // Tải trang tiếp theo của cùng phiên bằng GET để không gửi hoặc embed lại ảnh truy vấn.
+    getImageSearchResults: (
+        searchId: string,
+        params: ProductImageSearchParams,
+        signal?: AbortSignal,
+    ) =>
+        publicAxios
+            .get<ProductImageSearchResponse>(
+                `${API_VERSION}/products/image-searches/${encodeURIComponent(searchId)}`,
                 { params, signal },
             )
             .then((response) => response.data),
