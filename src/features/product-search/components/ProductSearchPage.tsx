@@ -1,14 +1,10 @@
 // Trang catalog tìm kiếm: URL là nguồn filter, service hook tải đúng một trang và card giữ attribution storefront.
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import {
-    Filter,
-    Search,
-    SlidersHorizontal,
-} from 'lucide-react';
+import { Filter, LoaderCircle, Search, SlidersHorizontal } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -21,6 +17,7 @@ import {
 } from '@/components/ui/select';
 import { ProductCard } from '@/app/(public)/products/components/ProductCard';
 import { useProductSearch } from '../hooks/useProductSearch';
+import { useImageSearch } from '@/features/product-search/hooks/image-search/useImageSearch';
 import type {
     ProductSearchFilters,
     SearchScope,
@@ -33,6 +30,7 @@ import {
 import { ProductSearchBox } from './ProductSearchBox';
 import { ProductSearchSkeleton } from './ProductSearchSkeleton';
 import { ShopSearchResults } from './shops/ShopSearchResults';
+import { ImageSearchPanel } from './image-search/ImageSearchPanel';
 
 // Chuyển giá từ form thành số không âm; chuỗi trống hoặc input sai định dạng không tạo bộ lọc giả.
 function parseOptionalPrice(
@@ -52,7 +50,7 @@ const SEARCH_SORT_LABELS: Record<ProductSearchFilters['sort'], string> = {
     price_desc: 'Giá cao đến thấp',
 };
 
-// Đồng bộ query, sort, filter và page với URL để link tìm kiếm có thể refresh/chia sẻ/back-forward.
+// Đồng bộ query/filter/page với URL và giữ image session trong client để thay bộ lọc không upload lại ảnh.
 export function ProductSearchPage() {
     const router = useRouter();
     const searchParams = useSearchParams();
@@ -63,22 +61,64 @@ export function ProductSearchPage() {
     );
     const searchScope: SearchScope =
         searchParams.get('type') === 'shops' ? 'shops' : 'products';
-    const searchQuery = useProductSearch(filters, searchScope === 'products');
-    const catalog = searchScope === 'products' ? searchQuery.data : undefined;
+    const imageSearch = useImageSearch(filters, searchScope === 'products');
+    const startImageSearch = imageSearch.startImageSearch;
+    const pendingRelevanceImageRef = useRef(false);
+    const isImageResultsMode = imageSearch.isImageSessionActive;
+    const isImageSearchError =
+        imageSearch.hasRequestError && !imageSearch.fallbackMode;
+    const isImageSearchBlocked = isImageSearchError && !filters.query;
+    const searchQuery = useProductSearch(
+        filters,
+        searchScope === 'products' &&
+            !isImageResultsMode &&
+            !isImageSearchBlocked,
+    );
+    const catalog =
+        searchScope !== 'products'
+            ? undefined
+            : isImageResultsMode
+              ? imageSearch.sessionQuery.data
+              : isImageSearchBlocked
+                ? undefined
+                : searchQuery.data;
+    const isResultsFetching = isImageResultsMode
+        ? imageSearch.sessionQuery.isFetching
+        : searchQuery.isFetching;
+    const isResultsError = isImageResultsMode
+        ? imageSearch.sessionQuery.isError
+        : searchQuery.isError;
+    const isResultsPlaceholderData = isImageResultsMode
+        ? imageSearch.sessionQuery.isPlaceholderData
+        : searchQuery.isPlaceholderData;
     const totalPages = catalog?.totalPages ?? 0;
     const hasPriceOrRatingFilter = Boolean(
         filters.minPrice !== undefined ||
-        filters.maxPrice !== undefined ||
-        filters.minRating !== undefined ||
-        filters.inStock,
+            filters.maxPrice !== undefined ||
+            filters.minRating !== undefined ||
+            filters.inStock,
     );
+
+    // Đưa URL về relevance/page đầu trước khi upload để POST và session GET dùng cùng filter đang hiển thị.
+    useEffect(() => {
+        if (
+            !pendingRelevanceImageRef.current ||
+            filters.sort !== 'relevance' ||
+            filters.page !== 1
+        ) {
+            return;
+        }
+
+        pendingRelevanceImageRef.current = false;
+        startImageSearch();
+    }, [filters.page, filters.sort, startImageSearch]);
 
     // Chỉ sửa URL khi dữ liệu thuộc đúng trang hiện tại; placeholder cũ không được kéo trang mới về sai số trang.
     useEffect(() => {
         if (
             searchScope !== 'products' ||
             !catalog ||
-            searchQuery.isPlaceholderData ||
+            isResultsPlaceholderData ||
             catalog.page !== filters.page
         ) {
             return;
@@ -93,7 +133,7 @@ export function ProductSearchPage() {
                 { scroll: false },
             );
         }
-    }, [catalog, filters, router, searchScope, searchQuery.isPlaceholderData]);
+    }, [catalog, filters, router, searchScope, isResultsPlaceholderData]);
 
     // Khi sort/filter đổi thì đưa về trang đầu để không giữ offset cũ của bộ kết quả khác.
     function updateFilters(patch: Partial<ProductSearchFilters>): void {
@@ -104,11 +144,51 @@ export function ProductSearchPage() {
         });
     }
 
-    // Dùng query đang nhập để đổi phạm vi không làm mất chữ chưa submit; filter sản phẩm được bỏ khỏi URL shop.
+    // Dùng query đang nhập khi đổi phạm vi và xóa session ảnh để token ảnh không lọt sang luồng tìm shop.
     function changeSearchScope(value: string, query: string): void {
         if (value !== 'products' && value !== 'shops') return;
         setPriceError(null);
+        imageSearch.clearImage();
         router.push(buildSearchScopeHref(query, value));
+    }
+
+    // Ảnh mới bắt đầu ở relevance để rank vector tương tự đứng trước; mô tả và các filter catalog vẫn được giữ.
+    function handleImageSearchStart(query: string): void {
+        setPriceError(null);
+        if (
+            searchScope === 'products' &&
+            query === filters.query &&
+            filters.page === 1 &&
+            filters.sort === 'relevance'
+        ) {
+            return;
+        }
+
+        router.push(
+            buildProductSearchHref(
+                { ...filters, query: query.trim() },
+                { page: 1, sort: 'relevance' },
+            ),
+            { scroll: false },
+        );
+    }
+
+    // Nút tìm trong panel chờ URL xác nhận relevance/page đầu để cả kết quả POST lẫn các lần GET khớp nhau.
+    function handleStartImageSearch(): void {
+        if (filters.sort === 'relevance' && filters.page === 1) {
+            startImageSearch();
+            return;
+        }
+        if (pendingRelevanceImageRef.current) return;
+
+        pendingRelevanceImageRef.current = true;
+        router.replace(
+            buildProductSearchHref(filters, {
+                page: 1,
+                sort: 'relevance',
+            }),
+            { scroll: false },
+        );
     }
 
     // Áp dụng khoảng giá sau khi kiểm tra thứ tự; lỗi hiển thị ngay dưới form thay vì gọi API sai range.
@@ -142,7 +222,22 @@ export function ProductSearchPage() {
         });
     }
 
-    if (searchScope === 'products' && searchQuery.isPending && !catalog) {
+    // Thử lại đúng nguồn đang hiển thị để lỗi session ảnh không vô tình gọi endpoint tìm chữ.
+    function retryCurrentResults(): void {
+        if (isImageResultsMode) {
+            void imageSearch.sessionQuery.refetch();
+            return;
+        }
+        void searchQuery.refetch();
+    }
+
+    if (
+        searchScope === 'products' &&
+        searchQuery.isPending &&
+        !catalog &&
+        !imageSearch.selectedImage &&
+        !imageSearch.searchId
+    ) {
         return <ProductSearchSkeleton />;
     }
 
@@ -186,7 +281,21 @@ export function ProductSearchPage() {
                     </section>
                 ) : (
                     <section className="mt-7" aria-label="Kết quả sản phẩm">
-                        <div className="overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm">
+                        <ImageSearchPanel
+                            selectedImage={imageSearch.selectedImage}
+                            previewUrl={imageSearch.previewUrl}
+                            isSearching={imageSearch.isSearching}
+                            hasActiveSearch={imageSearch.isImageSessionActive}
+                            errorMessage={imageSearch.errorMessage}
+                            retryLabel={imageSearch.retryLabel}
+                            fallbackMode={imageSearch.fallbackMode}
+                            mode={imageSearch.mode}
+                            onSelectImage={imageSearch.selectImage}
+                            onStartSearch={handleStartImageSearch}
+                            onClearImage={imageSearch.clearImage}
+                            onRetry={imageSearch.retryImageSearch}
+                        />
+                        <div className="mt-7 overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm">
                             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-100 bg-neutral-50 px-4 py-3">
                                 <div className="flex items-center gap-3">
                                     <span className="flex size-9 items-center justify-center rounded-xl border border-neutral-200 bg-white text-neutral-900">
@@ -217,7 +326,11 @@ export function ProductSearchPage() {
                                         >
                                             <SlidersHorizontal className="size-4 text-neutral-500" />
                                             <SelectValue>
-                                                {SEARCH_SORT_LABELS[filters.sort]}
+                                                {
+                                                    SEARCH_SORT_LABELS[
+                                                        filters.sort
+                                                    ]
+                                                }
                                             </SelectValue>
                                         </SelectTrigger>
                                         <SelectContent align="end">
@@ -386,18 +499,38 @@ export function ProductSearchPage() {
                             >
                                 {catalog
                                     ? `${catalog.total.toLocaleString('vi-VN')} sản phẩm`
-                                    : 'Đang tải sản phẩm'}
-                                {searchQuery.isFetching && catalog
+                                    : isImageSearchBlocked
+                                      ? 'Chưa có kết quả ảnh'
+                                      : 'Đang tải sản phẩm'}
+                                {isResultsFetching && catalog
                                     ? ' · Đang cập nhật'
+                                    : ''}
+                                {isImageSearchError && filters.query
+                                    ? ' · Kết quả theo mô tả chữ'
                                     : ''}
                             </p>
                         </div>
 
                         <div
                             className="relative mt-5"
-                            aria-busy={searchQuery.isFetching}
+                            aria-busy={isResultsFetching}
                         >
-                            {searchQuery.isError ? (
+                            {isImageSearchBlocked ? (
+                                <div
+                                    role="status"
+                                    className="rounded-xl border border-dashed border-neutral-300 bg-white px-6 py-16 text-center"
+                                >
+                                    <p className="font-semibold text-neutral-950">
+                                        Chưa thể hiển thị kết quả ảnh
+                                    </p>
+                                    <p className="mt-1 text-sm text-neutral-500">
+                                        Hãy thử lại trong khung tìm kiếm ảnh
+                                        phía trên.
+                                    </p>
+                                </div>
+                            ) : null}
+
+                            {!isImageSearchBlocked && isResultsError ? (
                                 <div className="rounded-xl border border-dashed border-neutral-300 bg-white px-6 py-16 text-center">
                                     <p className="font-semibold text-neutral-950">
                                         Không thể tải kết quả tìm kiếm
@@ -409,16 +542,36 @@ export function ProductSearchPage() {
                                         type="button"
                                         variant="outline"
                                         className="mt-5 h-10 rounded-xl px-4"
-                                        onClick={() =>
-                                            void searchQuery.refetch()
-                                        }
+                                        onClick={retryCurrentResults}
                                     >
                                         Thử lại
                                     </Button>
                                 </div>
                             ) : null}
 
-                            {!searchQuery.isError && catalog?.items.length ? (
+                            {!isImageSearchBlocked &&
+                            !isImageResultsMode &&
+                            !isResultsError &&
+                            !catalog &&
+                            searchQuery.isPending ? (
+                                <div
+                                    role="status"
+                                    aria-live="polite"
+                                    className="flex min-h-40 items-center justify-center gap-2 rounded-xl border border-neutral-200 bg-white text-sm font-medium text-neutral-600"
+                                >
+                                    <LoaderCircle
+                                        aria-hidden="true"
+                                        className="size-4 animate-spin text-neutral-700"
+                                    />
+                                    {imageSearch.fallbackMode
+                                        ? 'Đang tải kết quả theo mô tả chữ…'
+                                        : 'Đang tải sản phẩm…'}
+                                </div>
+                            ) : null}
+
+                            {!isImageSearchBlocked &&
+                            !isResultsError &&
+                            catalog?.items.length ? (
                                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                                     {catalog.items.map((product) => (
                                         <ProductCard
@@ -430,22 +583,25 @@ export function ProductSearchPage() {
                                 </div>
                             ) : null}
 
-                            {!searchQuery.isFetching &&
-                            !searchQuery.isError &&
+                            {!isResultsFetching &&
+                            !isImageSearchBlocked &&
+                            !isResultsError &&
                             catalog?.items.length === 0 ? (
                                 <div className="rounded-xl border border-dashed border-neutral-300 bg-white px-6 py-16 text-center">
                                     <span className="mx-auto flex size-12 items-center justify-center rounded-full bg-neutral-100 text-neutral-500">
                                         <Search className="size-5" />
                                     </span>
                                     <p className="mt-4 font-semibold text-neutral-950">
-                                        {filters.query
-                                            ? 'Chưa tìm thấy sản phẩm phù hợp'
-                                            : 'Chưa có sản phẩm để hiển thị'}
+                                        {isImageResultsMode
+                                            ? 'Chưa tìm thấy sản phẩm tương tự'
+                                            : filters.query
+                                              ? 'Chưa tìm thấy sản phẩm phù hợp'
+                                              : 'Chưa có sản phẩm để hiển thị'}
                                     </p>
                                     <p className="mx-auto mt-1 max-w-lg text-sm text-neutral-500">
-                                        Thử từ khóa ngắn hơn, kiểm tra chính tả
-                                        hoặc bỏ dấu tiếng Việt. Bạn cũng có thể
-                                        xóa bộ lọc để mở rộng kết quả.
+                                        {isImageResultsMode
+                                            ? 'Thử đổi ảnh, thêm mô tả chữ hoặc bỏ bớt bộ lọc để mở rộng kết quả.'
+                                            : 'Thử từ khóa ngắn hơn, kiểm tra chính tả hoặc bỏ dấu tiếng Việt. Bạn cũng có thể xóa bộ lọc để mở rộng kết quả.'}
                                     </p>
                                     {hasPriceOrRatingFilter ? (
                                         <Button
@@ -460,14 +616,16 @@ export function ProductSearchPage() {
                                 </div>
                             ) : null}
 
-                            {searchQuery.isFetching && catalog ? (
+                            {isResultsFetching && catalog ? (
                                 <div className="absolute inset-0 z-10 flex items-start justify-center bg-white/65 pt-4">
                                     <span
                                         role="status"
                                         aria-live="polite"
                                         className="rounded-full border border-neutral-200 bg-white px-3 py-1 text-xs font-medium text-neutral-600 shadow-sm"
                                     >
-                                        Đang cập nhật sản phẩm…
+                                        {isImageResultsMode
+                                            ? 'Đang cập nhật kết quả ảnh…'
+                                            : 'Đang cập nhật sản phẩm…'}
                                     </span>
                                 </div>
                             ) : null}
