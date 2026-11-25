@@ -18,6 +18,7 @@ import {
 import { ProductCard } from '@/app/(public)/products/components/ProductCard';
 import { useProductSearch } from '../hooks/useProductSearch';
 import { useImageSearch } from '@/features/product-search/hooks/image-search/useImageSearch';
+import { useImageSearchIntent } from '@/features/product-search/hooks/image-search/useImageSearchIntent';
 import type {
     ProductSearchFilters,
     SearchScope,
@@ -61,8 +62,13 @@ export function ProductSearchPage() {
     );
     const searchScope: SearchScope =
         searchParams.get('type') === 'shops' ? 'shops' : 'products';
+    const imageSearchIntent = useImageSearchIntent();
     const imageSearch = useImageSearch(filters, searchScope === 'products');
+    const pendingImage = imageSearchIntent.pendingImage;
+    const clearPendingImage = imageSearchIntent.clearPendingImage;
+    const selectImage = imageSearch.selectImage;
     const startImageSearch = imageSearch.startImageSearch;
+    const consumedImageRef = useRef<File | null>(null);
     const pendingRelevanceImageRef = useRef(false);
     const isImageResultsMode = imageSearch.isImageSessionActive;
     const isImageSearchError =
@@ -98,6 +104,29 @@ export function ProductSearchPage() {
             filters.minRating !== undefined ||
             filters.inStock,
     );
+
+    // Nhận ảnh tạm từ header sau khi đã vào scope sản phẩm; chọn từ dropdown đồng thời là thao tác tìm rõ ràng.
+    useEffect(() => {
+        if (
+            !pendingImage ||
+            searchScope !== 'products' ||
+            consumedImageRef.current === pendingImage
+        ) {
+            return;
+        }
+
+        consumedImageRef.current = pendingImage;
+        clearPendingImage();
+        if (selectImage(pendingImage)) {
+            startImageSearch(pendingImage);
+        }
+    }, [
+        clearPendingImage,
+        pendingImage,
+        selectImage,
+        searchScope,
+        startImageSearch,
+    ]);
 
     // Đưa URL về relevance/page đầu trước khi upload để POST và session GET dùng cùng filter đang hiển thị.
     useEffect(() => {
@@ -254,6 +283,7 @@ export function ProductSearchPage() {
                         initialQuery={filters.query}
                         searchScope={searchScope}
                         onSearchScopeChange={changeSearchScope}
+                        onImageSearchStart={handleImageSearchStart}
                     />
                 </section>
 

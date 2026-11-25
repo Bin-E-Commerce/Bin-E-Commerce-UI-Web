@@ -4,9 +4,18 @@
 import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
-import { Clock3, Search, Store, Users, X } from 'lucide-react';
+import type { ChangeEvent, FormEvent } from 'react';
+import {
+    Clock3,
+    ImagePlus,
+    ScanSearch,
+    Search,
+    Store,
+    Users,
+    X,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
     Combobox,
     ComboboxContent,
@@ -25,6 +34,7 @@ import {
 import { trackRecommendationInteraction } from '@/services/recommendation';
 import { useProductSearchSuggestions } from '../hooks/useProductSearch';
 import { useShopSearchSuggestions } from '../hooks/useShopSearch';
+import { useImageSearchIntent } from '@/features/product-search/hooks/image-search/useImageSearchIntent';
 import type {
     ProductSearchBoxProps,
     ProductSearchOption,
@@ -37,7 +47,12 @@ import {
     removeRecentSearch,
     rememberRecentSearch,
 } from '../utils/recent-searches';
-import { buildSearchScopeHref } from '../utils/search-url';
+import {
+    buildProductSearchHref,
+    buildSearchScopeHref,
+    readProductSearchFilters,
+} from '../utils/search-url';
+import { validateImageSearchFile } from '../utils/image-search';
 
 // Ghi nhận query ở chế độ best-effort; lỗi tracking không được chặn điều hướng tìm kiếm.
 function trackSearchQuery(query: string): void {
@@ -120,7 +135,7 @@ function SearchOptionRow({ option }: SearchOptionRowProps) {
     );
 }
 
-// Kết hợp query, gợi ý và lịch sử cục bộ để tìm sản phẩm/shop.
+// Kết hợp query, gợi ý, lịch sử và lối chọn ảnh; ảnh chỉ được chuyển đi sau xác nhận tìm kiếm.
 // Header đổi chiều rộng theo focus; popup neo vào wrapper của ô nhập để có cùng chiều rộng.
 // Khi đóng, menu header được tháo khỏi portal ngay để positioner không đổi cỡ theo input đang thu gọn.
 // Query được debounce trước API; xóa một mục chỉ cập nhật lịch sử, không điều hướng hay gửi tracking.
@@ -129,13 +144,22 @@ export function ProductSearchBox({
     initialQuery = '',
     searchScope = 'products',
     onSearchScopeChange,
+    onImageSearchStart,
 }: ProductSearchBoxProps) {
     const router = useRouter();
     const searchAnchorRef = useRef<HTMLDivElement | null>(null);
+    const imageInputRef = useRef<HTMLInputElement | null>(null);
+    const imagePreviewUrlRef = useRef<string | null>(null);
+    const { queueImageSearch } = useImageSearchIntent();
     const [query, setQuery] = useState(initialQuery);
     const [debouncedQuery, setDebouncedQuery] = useState(initialQuery);
     const [isOpen, setIsOpen] = useState(false);
     const [recentSearches, setRecentSearches] = useState<string[]>([]);
+    const [selectedImage, setSelectedImage] = useState<File | null>(null);
+    const [imagePreviewUrl, setImagePreviewUrl] = useState<string | null>(null);
+    const [imageSelectionError, setImageSelectionError] = useState<
+        string | null
+    >(null);
     const normalizedQuery = query.trim();
     const suggestionsQuery = useProductSearchSuggestions(
         debouncedQuery,
@@ -165,6 +189,16 @@ export function ProductSearchBox({
     useEffect(() => {
         setRecentSearches(readRecentSearches());
     }, []);
+
+    // Thu hồi preview nếu khách rời trang khi ảnh vẫn đang được xem trong dropdown.
+    useEffect(
+        () => () => {
+            if (imagePreviewUrlRef.current) {
+                URL.revokeObjectURL(imagePreviewUrlRef.current);
+            }
+        },
+        [],
+    );
 
     // Giữ lịch sử ngoài listbox; chỉ tạo option khi gợi ý khớp query đã debounce để tránh chọn nhầm kết quả cũ.
     const options = useMemo<ProductSearchOption[]>(() => {
@@ -213,6 +247,24 @@ export function ProductSearchBox({
         setIsOpen(false);
     }
 
+    // Giữ mô tả/filter hiện có khi chuyển từ header, nhưng mở ảnh mới ở trang đầu và relevance để không xếp lại theo ngày.
+    function navigateToImageSearchResults(searchTerm: string): void {
+        const currentParams =
+            window.location.pathname === '/products'
+                ? new URLSearchParams(window.location.search)
+                : new URLSearchParams();
+        const currentFilters = readProductSearchFilters(currentParams);
+        router.push(
+            buildProductSearchHref(
+                {
+                    ...currentFilters,
+                    query: searchTerm || currentFilters.query,
+                },
+                { page: 1, sort: 'relevance' },
+            ),
+        );
+    }
+
     // Chọn shop mở gian hàng; chọn sản phẩm ghi nhận tương tác rồi mở trang chi tiết.
     function handleOptionSelect(option: ProductSearchOption | null): void {
         if (!option) return;
@@ -248,6 +300,66 @@ export function ProductSearchBox({
     function handleSubmit(event: FormEvent<HTMLFormElement>): void {
         event.preventDefault();
         submitSearch(query);
+    }
+
+    // Mở file picker sau thao tác bàn phím/nhấp; ảnh vẫn chỉ nằm trên thiết bị ở bước chọn.
+    function openImagePicker(): void {
+        imageInputRef.current?.click();
+    }
+
+    // Chỉ tạo preview cho file hợp lệ; file cũ được giữ lại nếu file thay thế bị từ chối.
+    function handleImageFileChange(event: ChangeEvent<HTMLInputElement>): void {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = '';
+        if (!file) return;
+
+        const fileError = validateImageSearchFile(file);
+        setImageSelectionError(fileError);
+        setIsOpen(true);
+        if (fileError) return;
+
+        if (imagePreviewUrlRef.current) {
+            URL.revokeObjectURL(imagePreviewUrlRef.current);
+        }
+        const nextPreviewUrl = URL.createObjectURL(file);
+        imagePreviewUrlRef.current = nextPreviewUrl;
+        setSelectedImage(file);
+        setImagePreviewUrl(nextPreviewUrl);
+    }
+
+    // Xóa file tạm và preview nếu khách muốn chọn ảnh khác hoặc đóng thao tác.
+    function clearImageSelection(): void {
+        if (imagePreviewUrlRef.current) {
+            URL.revokeObjectURL(imagePreviewUrlRef.current);
+            imagePreviewUrlRef.current = null;
+        }
+        setSelectedImage(null);
+        setImagePreviewUrl(null);
+        setImageSelectionError(null);
+    }
+
+    // Chuyển file trong bộ nhớ sang trang sản phẩm chỉ sau xác nhận rõ ràng của khách.
+    function submitImageSearch(): void {
+        if (!selectedImage || imageSelectionError) return;
+
+        queueImageSearch(selectedImage);
+        setIsOpen(false);
+        clearImageSelection();
+        if (onImageSearchStart) {
+            if (normalizedQuery) {
+                setRecentSearches(rememberRecentSearch(normalizedQuery));
+                trackSearchQuery(normalizedQuery);
+            }
+            onImageSearchStart(normalizedQuery);
+            return;
+        }
+        setQuery(normalizedQuery);
+        setDebouncedQuery(normalizedQuery);
+        if (normalizedQuery) {
+            setRecentSearches(rememberRecentSearch(normalizedQuery));
+            trackSearchQuery(normalizedQuery);
+        }
+        navigateToImageSearchResults(normalizedQuery);
     }
 
     // Xóa lịch sử trình duyệt ngay trong popup mà không làm thay đổi query đang nhập.
@@ -370,9 +482,139 @@ export function ProductSearchBox({
                 {!isHeader || isOpen ? (
                     <ComboboxContent
                         anchor={isHeader ? searchAnchorRef : undefined}
-                        className="w-(--anchor-width) min-w-0 max-w-[calc(100vw-1rem)] rounded-2xl border-neutral-200 bg-white p-2 shadow-[0_18px_55px_-22px_rgba(0,0,0,0.22)] duration-200 ease-in-out"
+                        className="w-(--anchor-width) min-w-0 max-w-[calc(100vw-1rem)] overflow-y-auto rounded-2xl border-neutral-200 bg-white p-2 shadow-[0_18px_55px_-22px_rgba(0,0,0,0.22)] duration-200 ease-in-out"
                         sideOffset={8}
                     >
+                        <Input
+                            ref={imageInputRef}
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            aria-label="Chọn ảnh để tìm sản phẩm tương tự"
+                            tabIndex={-1}
+                            className="sr-only"
+                            onChange={handleImageFileChange}
+                        />
+                        <div className="mb-2 overflow-hidden rounded-xl border border-neutral-200 bg-gradient-to-r from-neutral-50 to-white">
+                            <div className="grid grid-cols-[3.25rem_minmax(0,1fr)] items-center gap-x-3 gap-y-2 p-2.5 sm:grid-cols-[3.25rem_minmax(0,1fr)_auto] sm:gap-3">
+                                <div className="relative size-13 shrink-0 overflow-hidden rounded-lg border border-neutral-200 bg-white">
+                                    {selectedImage && imagePreviewUrl ? (
+                                        <Image
+                                            src={imagePreviewUrl}
+                                            alt="Ảnh bạn chọn để tìm sản phẩm tương tự"
+                                            fill
+                                            unoptimized
+                                            sizes="52px"
+                                            className="object-contain p-0.5"
+                                        />
+                                    ) : (
+                                        <Image
+                                            src="/images/search/image-search-visual.webp"
+                                            alt=""
+                                            width={480}
+                                            height={320}
+                                            sizes="52px"
+                                            className="size-full object-cover"
+                                        />
+                                    )}
+                                </div>
+                                <div className="min-w-0">
+                                    <p className="flex items-center gap-1.5 text-sm font-semibold text-neutral-950">
+                                        <ImagePlus
+                                            aria-hidden="true"
+                                            className="size-4 shrink-0 text-neutral-600"
+                                        />
+                                        Tìm sản phẩm bằng hình ảnh
+                                    </p>
+                                    <p className="mt-0.5 truncate text-xs text-neutral-600">
+                                        {selectedImage
+                                            ? selectedImage.name
+                                            : 'Tải ảnh lên để tìm các mẫu tương tự'}
+                                    </p>
+                                    <p className="mt-0.5 text-[11px] text-neutral-500">
+                                        {selectedImage
+                                            ? `${(selectedImage.size / 1024 / 1024).toFixed(2)} MB · Xem trước trên thiết bị`
+                                            : 'JPG, PNG hoặc WebP · tối đa 5 MB'}
+                                    </p>
+                                </div>
+                                <div className="col-span-2 flex items-center justify-end gap-2 sm:col-span-1">
+                                    {selectedImage ? (
+                                        <>
+                                            <Button
+                                                type="button"
+                                                variant="outline"
+                                                className="h-9 rounded-lg border-neutral-200 bg-white px-3 text-xs"
+                                                onPointerDown={(event) =>
+                                                    event.preventDefault()
+                                                }
+                                                onClick={openImagePicker}
+                                            >
+                                                Thay ảnh
+                                            </Button>
+                                            <Button
+                                                type="button"
+                                                className="h-9 rounded-lg bg-neutral-950 px-3 text-xs text-white hover:bg-neutral-800"
+                                                disabled={Boolean(
+                                                    imageSelectionError,
+                                                )}
+                                                onPointerDown={(event) =>
+                                                    event.preventDefault()
+                                                }
+                                                onClick={submitImageSearch}
+                                            >
+                                                <ScanSearch
+                                                    aria-hidden="true"
+                                                    className="size-3.5"
+                                                />
+                                                Tìm tương tự
+                                            </Button>
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="icon-sm"
+                                                aria-label="Bỏ ảnh đã chọn"
+                                                className="text-neutral-500 hover:text-neutral-950"
+                                                onPointerDown={(event) =>
+                                                    event.preventDefault()
+                                                }
+                                                onClick={clearImageSelection}
+                                            >
+                                                <X
+                                                    aria-hidden="true"
+                                                    className="size-4"
+                                                />
+                                            </Button>
+                                        </>
+                                    ) : (
+                                        <Button
+                                            type="button"
+                                            variant="outline"
+                                            className="h-9 rounded-lg border-neutral-200 bg-white px-3 text-xs font-semibold text-neutral-800 hover:bg-neutral-100"
+                                            onPointerDown={(event) =>
+                                                event.preventDefault()
+                                            }
+                                            onClick={openImagePicker}
+                                        >
+                                            <ImagePlus
+                                                aria-hidden="true"
+                                                className="size-3.5"
+                                            />
+                                            Chọn ảnh
+                                        </Button>
+                                    )}
+                                </div>
+                            </div>
+                            {imageSelectionError ? (
+                                <p
+                                    role="alert"
+                                    className="border-t border-rose-100 bg-rose-50 px-3 py-2 text-xs text-rose-800"
+                                >
+                                    {imageSelectionError}
+                                </p>
+                            ) : null}
+                            <p className="border-t border-neutral-100 px-3 py-1.5 text-[11px] text-neutral-500">
+                                Ảnh chỉ được gửi khi bạn bấm “Tìm tương tự”.
+                            </p>
+                        </div>
                         {(suggestionsQuery.isFetching ||
                             shopSuggestionsQuery.isFetching) &&
                         options.length > 0 ? (

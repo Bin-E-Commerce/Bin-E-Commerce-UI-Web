@@ -41,6 +41,7 @@ export interface ProductSearchBoxProps {
     initialQuery?: string;
     searchScope?: SearchScope;
     onSearchScopeChange?: (scope: SearchScope, query: string) => void;
+    onImageSearchStart?: (query: string) => void;
 }
 
 export interface SearchOptionRowProps {
