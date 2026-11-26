@@ -1,7 +1,16 @@
 // Kiểm tra chọn ảnh, trạng thái tìm, fallback và lỗi của UI mà không gọi API hoặc mở file picker thật.
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import {
+    fireEvent,
+    render,
+    screen,
+    waitFor,
+    within,
+} from '@testing-library/react';
 import { ImageSearchPanel } from './ImageSearchPanel';
 import type { ImageSearchPanelProps } from '../../types/image-search.types';
+import { createImageRegionFile } from '../../utils/image-search-region';
+
+jest.mock('../../utils/image-search-region');
 
 describe('ImageSearchPanel', () => {
     let mockProps: ImageSearchPanelProps;
@@ -13,15 +22,92 @@ describe('ImageSearchPanel', () => {
             previewUrl: null,
             isSearching: false,
             hasActiveSearch: false,
+            hasImageCrop: false,
             errorMessage: null,
             retryLabel: null,
             fallbackMode: false,
             mode: null,
             onSelectImage: jest.fn(),
+            onCropImage: jest.fn(),
             onStartSearch: jest.fn(),
             onClearImage: jest.fn(),
             onRetry: jest.fn(),
         };
+    });
+
+    // Bàn phím chọn được vùng. Xác nhận chỉ lưu file cục bộ, còn bấm tìm mới gửi ảnh.
+    it('should select a region with the keyboard without starting a search', async () => {
+        // Arrange
+        const original = new File(['photo'], 'original.png', {
+            type: 'image/png',
+        });
+        const cropped = new File(['crop'], 'vung-anh.png', {
+            type: 'image/png',
+        });
+        jest.mocked(createImageRegionFile).mockResolvedValue(cropped);
+        jest.mocked(mockProps.onCropImage).mockReturnValue(true);
+        renderTarget({
+            selectedImage: original,
+            previewUrl: 'blob:test-preview',
+        });
+
+        // Act
+        fireEvent.click(screen.getByRole('button', { name: 'Chọn vùng ảnh' }));
+        const dialog = screen.getByRole('dialog');
+        fireEvent.keyDown(
+            within(dialog).getByRole('button', {
+                name: 'Ảnh đầy đủ bạn đã chọn để tìm sản phẩm tương tự',
+            }),
+            { key: 'ArrowRight' },
+        );
+        fireEvent.click(
+            within(dialog).getByRole('button', { name: 'Dùng vùng đã chọn' }),
+        );
+
+        // Assert
+        await waitFor(() =>
+            expect(mockProps.onCropImage).toHaveBeenCalledWith(
+                cropped,
+                'blob:test-preview',
+            ),
+        );
+        expect(createImageRegionFile).toHaveBeenCalledWith(
+            expect.any(HTMLImageElement),
+            {
+                left: 0.3,
+                top: 0.25,
+                width: 0.5,
+                height: 0.5,
+            },
+        );
+        expect(mockProps.onStartSearch).not.toHaveBeenCalled();
+    });
+
+    // Có thể quay lại toàn ảnh từ cùng hộp thoại và giữ nguyên ảnh gốc ở preview.
+    it('should clear the applied region when the user chooses the whole image', () => {
+        // Arrange
+        const original = new File(['photo'], 'original.png', {
+            type: 'image/png',
+        });
+        jest.mocked(mockProps.onCropImage).mockReturnValue(true);
+        renderTarget({
+            selectedImage: original,
+            previewUrl: 'blob:test-preview',
+            hasImageCrop: true,
+        });
+
+        // Act
+        fireEvent.click(
+            screen.getByRole('button', { name: 'Đổi vùng đã chọn' }),
+        );
+        fireEvent.click(screen.getByRole('button', { name: 'Dùng toàn ảnh' }));
+
+        // Assert
+        expect(mockProps.onCropImage).toHaveBeenCalledWith(
+            null,
+            'blob:test-preview',
+        );
+        expect(mockProps.onStartSearch).not.toHaveBeenCalled();
     });
 
     // Xóa spy call giữa test để mỗi assertion chỉ phản ánh đúng một thao tác.

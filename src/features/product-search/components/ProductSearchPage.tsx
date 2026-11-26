@@ -316,11 +316,13 @@ export function ProductSearchPage() {
                             previewUrl={imageSearch.previewUrl}
                             isSearching={imageSearch.isSearching}
                             hasActiveSearch={imageSearch.isImageSessionActive}
+                            hasImageCrop={imageSearch.hasImageCrop}
                             errorMessage={imageSearch.errorMessage}
                             retryLabel={imageSearch.retryLabel}
                             fallbackMode={imageSearch.fallbackMode}
                             mode={imageSearch.mode}
                             onSelectImage={imageSearch.selectImage}
+                            onCropImage={imageSearch.cropImage}
                             onStartSearch={handleStartImageSearch}
                             onClearImage={imageSearch.clearImage}
                             onRetry={imageSearch.retryImageSearch}

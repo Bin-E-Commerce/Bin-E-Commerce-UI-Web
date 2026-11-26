@@ -16,14 +16,36 @@ export interface ImageSearchPanelProps {
     previewUrl: string | null;
     isSearching: boolean;
     hasActiveSearch: boolean;
+    hasImageCrop: boolean;
     errorMessage: string | null;
     retryLabel: string | null;
     fallbackMode: boolean;
     mode: ProductImageSearchMode | null;
     onSelectImage: (file: File) => void;
+    onCropImage: (file: File | null, sourcePreviewUrl: string) => boolean;
     onStartSearch: () => void;
     onClearImage: () => void;
     onRetry: () => void;
+}
+
+export interface ImageSearchRegionPoint {
+    x: number;
+    y: number;
+}
+
+export interface ImageSearchRegion {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+}
+
+export interface ImageSearchRegionDialogProps {
+    imageName: string;
+    previewUrl: string;
+    hasImageCrop: boolean;
+    onCropImage: ImageSearchPanelProps['onCropImage'];
+    onClose: () => void;
 }
 
 export interface ImageSearchIntentContextValue {

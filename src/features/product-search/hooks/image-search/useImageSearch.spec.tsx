@@ -154,6 +154,50 @@ describe('useImageSearch', () => {
         expect(result.current.errorMessage).toBeNull();
     });
 
+    // Upload dùng crop khi xác nhận nhưng giữ preview gốc. Crop hoàn tất trễ sau lúc xóa phải bị bỏ qua.
+    it('should upload the applied crop while keeping the original preview', async () => {
+        // Arrange
+        const mockSearch = jest.mocked(productService.searchProductsByImage);
+        mockSearch.mockResolvedValue(imageResponse);
+        const { result } = renderHook(() => useImageSearch(initialFilters), {
+            wrapper: createWrapper(new QueryClient()),
+        });
+        const original = new File(['original'], 'original.png', {
+            type: 'image/png',
+        });
+        const crop = new File(['crop'], 'vung-anh.png', { type: 'image/png' });
+
+        // Act
+        act(() => result.current.selectImage(original));
+        act(() =>
+            expect(result.current.cropImage(crop, 'blob:image-search')).toBe(
+                true,
+            ),
+        );
+        act(() => result.current.startImageSearch());
+
+        // Assert
+        await waitFor(() => expect(result.current.searchId).toBe('session-1'));
+        expect(mockSearch).toHaveBeenCalledWith(
+            crop,
+            expect.any(Object),
+            expect.any(AbortSignal),
+        );
+        expect(result.current.selectedImage).toBe(original);
+        expect(result.current.previewUrl).toBe('blob:image-search');
+        expect(result.current.hasImageCrop).toBe(true);
+
+        // Xóa nguồn trong khi tác vụ canvas còn treo thì kết quả của nguồn cũ không thể mở lại ảnh.
+        act(() => result.current.clearImage());
+        act(() =>
+            expect(result.current.cropImage(crop, 'blob:image-search')).toBe(
+                false,
+            ),
+        );
+        expect(result.current.hasImageCrop).toBe(false);
+        expect(result.current.searchId).toBeNull();
+    });
+
     // Ảnh chuyển từ header được nhận bằng effect đầu trang; StrictMode replay không được thu hồi preview hoặc hủy request thật.
     it('should preserve a transferred preview and upload during StrictMode effect replay', async () => {
         // Arrange

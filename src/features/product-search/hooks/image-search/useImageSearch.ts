@@ -61,10 +61,12 @@ function getImageUploadErrorMessage(error: unknown): string {
     }
 }
 
-// Quản lý file preview, upload mutation và session GET; query/filter/page mới chỉ gọi GET, không gửi ảnh lần nữa.
+// Giữ ảnh gốc cho preview và crop tùy chọn cho upload.
+// Thay vùng ảnh mở phiên mới, còn đổi filter/page tiếp tục dùng phiên hiện tại.
 export function useImageSearch(filters: ProductSearchFilters, enabled = true) {
     const queryClient = useQueryClient();
     const [selectedImage, setSelectedImage] = useState<File | null>(null);
+    const [imageCrop, setImageCrop] = useState<File | null>(null);
     const [previewUrl, setPreviewUrl] = useState<string | null>(null);
     const [searchId, setSearchId] = useState<string | null>(null);
     const [validationError, setValidationError] = useState<string | null>(null);
@@ -212,6 +214,7 @@ export function useImageSearch(filters: ProductSearchFilters, enabled = true) {
             const nextPreviewUrl = URL.createObjectURL(file);
             previewUrlRef.current = nextPreviewUrl;
             setSelectedImage(file);
+            setImageCrop(null);
             setPreviewUrl(nextPreviewUrl);
             setValidationError(null);
             return true;
@@ -219,11 +222,23 @@ export function useImageSearch(filters: ProductSearchFilters, enabled = true) {
         [resetImageSearchSession],
     );
 
+    // Bỏ kết quả cũ sau khi xác nhận vùng mới trên đúng ảnh đang xem.
+    // Canvas tạo file bất đồng bộ; URL gốc ngăn crop cũ áp vào ảnh vừa thay hoặc xóa.
+    function cropImage(file: File | null, sourcePreviewUrl: string): boolean {
+        if (previewUrlRef.current !== sourcePreviewUrl) return false;
+        if (file && validateImageSearchFile(file)) return false;
+
+        resetImageSearchSession();
+        setImageCrop(file);
+        setValidationError(null);
+        return true;
+    }
+
     // Ref controller khóa request đồng bộ để thao tác chọn ảnh và tìm từ header có thể chạy trong cùng lượt render.
     // Chọn ảnh mới đã giải phóng khóa của ảnh cũ; nhấn lặp khi cùng request còn chạy vẫn bị chặn.
     const startImageSearch = useCallback(
         (imageOverride?: File): void => {
-            const image = imageOverride ?? selectedImage;
+            const image = imageOverride ?? imageCrop ?? selectedImage;
             if (!image || uploadControllerRef.current) return;
 
             const controller = new AbortController();
@@ -238,7 +253,7 @@ export function useImageSearch(filters: ProductSearchFilters, enabled = true) {
                 controller,
             });
         },
-        [mutateImage, params, selectedImage],
+        [imageCrop, mutateImage, params, selectedImage],
     );
 
     // Retry GET cho lỗi session tạm thời; nếu session hết hạn thì tạo phiên mới bằng ảnh đang chọn.
@@ -262,6 +277,7 @@ export function useImageSearch(filters: ProductSearchFilters, enabled = true) {
             previewUrlRef.current = null;
         }
         setSelectedImage(null);
+        setImageCrop(null);
         setPreviewUrl(null);
         setValidationError(null);
     }
@@ -303,6 +319,7 @@ export function useImageSearch(filters: ProductSearchFilters, enabled = true) {
 
     return {
         selectedImage,
+        hasImageCrop: Boolean(imageCrop),
         previewUrl,
         searchId,
         sessionQuery,
@@ -315,6 +332,7 @@ export function useImageSearch(filters: ProductSearchFilters, enabled = true) {
         errorMessage,
         retryLabel,
         selectImage,
+        cropImage,
         startImageSearch,
         clearImage,
         retryImageSearch,

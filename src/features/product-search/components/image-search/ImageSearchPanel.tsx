@@ -4,32 +4,29 @@
 import Image from 'next/image';
 import { useRef, useState } from 'react';
 import type { ChangeEvent, DragEvent } from 'react';
-import { LoaderCircle, ScanSearch, Trash2, ZoomIn } from 'lucide-react';
+import { Crop, LoaderCircle, ScanSearch, Trash2, ZoomIn } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import {
-    Dialog,
-    DialogContent,
-    DialogDescription,
-    DialogHeader,
-    DialogTitle,
-} from '@/components/ui/dialog';
+import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import type { ImageSearchPanelProps } from '../../types/image-search.types';
+import { ImageSearchRegionDialog } from './ImageSearchRegionDialog';
 
 // Giữ file picker đồng bộ với API upload chỉ nhận một ảnh raster.
 const IMAGE_ACCEPT = 'image/jpeg,image/png,image/webp';
 
-// Trình bày trạng thái chọn/tìm ảnh; hook sở hữu file và session, còn dialog chỉ phóng xem preview cục bộ.
+// Trình bày ảnh gốc và trạng thái tìm; dialog tùy chọn vùng, hook sở hữu file upload và session.
 export function ImageSearchPanel({
     selectedImage,
     previewUrl,
     isSearching,
     hasActiveSearch,
+    hasImageCrop,
     errorMessage,
     retryLabel,
     fallbackMode,
     mode,
     onSelectImage,
+    onCropImage,
     onStartSearch,
     onClearImage,
     onRetry,
@@ -37,6 +34,16 @@ export function ImageSearchPanel({
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [isDragActive, setIsDragActive] = useState(false);
     const [isImagePreviewOpen, setIsImagePreviewOpen] = useState(false);
+
+    // Dùng cùng hộp thoại cho xem ảnh lớn và chọn vùng để khách luôn thấy toàn khung gốc.
+    function openImagePreview(): void {
+        setIsImagePreviewOpen(true);
+    }
+
+    // Đóng dialog sau khi vùng đã được xác nhận hoặc khi khách chọn dùng ảnh gốc.
+    function closeImagePreview(): void {
+        setIsImagePreviewOpen(false);
+    }
 
     // Mở file picker qua nút shadcn để vùng chọn vẫn hoạt động bằng bàn phím và screen reader.
     function openFilePicker(): void {
@@ -120,7 +127,7 @@ export function ImageSearchPanel({
                                 variant="ghost"
                                 aria-label="Mở ảnh đã chọn ở kích thước lớn"
                                 className="relative size-[88px] shrink-0 cursor-zoom-in overflow-hidden rounded-lg border border-neutral-200 bg-white p-1 hover:border-neutral-400 hover:bg-neutral-50"
-                                onClick={() => setIsImagePreviewOpen(true)}
+                                onClick={openImagePreview}
                             >
                                 <Image
                                     src={previewUrl}
@@ -154,6 +161,19 @@ export function ImageSearchPanel({
                                     <p className="truncate text-sm font-medium text-neutral-900">
                                         {selectedImage.name}
                                     </p>
+                                    <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="sm"
+                                        className="mt-1 h-6 gap-1.5 px-1.5 text-xs text-neutral-700"
+                                        disabled={!previewUrl}
+                                        onClick={openImagePreview}
+                                    >
+                                        <Crop aria-hidden="true" />
+                                        {hasImageCrop
+                                            ? 'Đổi vùng đã chọn'
+                                            : 'Chọn vùng ảnh'}
+                                    </Button>
                                     <p className="mt-1 text-xs text-neutral-500">
                                         {(
                                             selectedImage.size /
@@ -238,7 +258,9 @@ export function ImageSearchPanel({
 
             <div className="flex flex-col gap-2 px-3 pb-3 sm:flex-row sm:items-center sm:justify-between sm:px-4 sm:pb-3">
                 <p className="text-[11px] text-neutral-500">
-                    Ảnh chỉ được gửi khi bạn bấm tìm.
+                    {hasImageCrop
+                        ? 'Chỉ vùng đã chọn được gửi khi bạn bấm tìm.'
+                        : 'Ảnh chỉ được gửi khi bạn bấm tìm.'}
                 </p>
 
                 {isSearching ? (
@@ -297,27 +319,16 @@ export function ImageSearchPanel({
                 open={isImagePreviewOpen && Boolean(previewUrl)}
                 onOpenChange={setIsImagePreviewOpen}
             >
-                <DialogContent className="max-h-[90vh] gap-3 overflow-y-auto border-neutral-200 bg-white p-4 shadow-xl sm:max-w-4xl">
-                    <DialogHeader>
-                        <DialogTitle>Ảnh bạn đã chọn</DialogTitle>
-                        <DialogDescription>
-                            {selectedImage?.name ??
-                                'Ảnh xem trước được giữ trên thiết bị của bạn.'}
-                        </DialogDescription>
-                    </DialogHeader>
-                    {previewUrl ? (
-                        <div className="relative mx-auto h-[60vh] max-h-[48rem] min-h-[15rem] w-full overflow-hidden rounded-xl bg-neutral-50">
-                            <Image
-                                src={previewUrl}
-                                alt="Ảnh đầy đủ bạn đã chọn để tìm sản phẩm tương tự"
-                                fill
-                                unoptimized
-                                sizes="(max-width: 768px) 100vw, 768px"
-                                className="object-contain"
-                            />
-                        </div>
-                    ) : null}
-                </DialogContent>
+                {isImagePreviewOpen && selectedImage && previewUrl ? (
+                    <ImageSearchRegionDialog
+                        key={previewUrl}
+                        imageName={selectedImage.name}
+                        previewUrl={previewUrl}
+                        hasImageCrop={hasImageCrop}
+                        onCropImage={onCropImage}
+                        onClose={closeImagePreview}
+                    />
+                ) : null}
             </Dialog>
         </section>
     );
