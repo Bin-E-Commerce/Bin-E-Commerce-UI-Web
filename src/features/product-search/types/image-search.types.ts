@@ -17,12 +17,14 @@ export interface ImageSearchPanelProps {
     isSearching: boolean;
     hasActiveSearch: boolean;
     hasImageCrop: boolean;
+    isCropDialogOpen: boolean;
     errorMessage: string | null;
     retryLabel: string | null;
     fallbackMode: boolean;
     mode: ProductImageSearchMode | null;
     onSelectImage: (file: File) => void;
     onCropImage: (file: File | null, sourcePreviewUrl: string) => boolean;
+    onCropDialogOpenChange: (open: boolean) => void;
     onStartSearch: () => void;
     onClearImage: () => void;
     onRetry: () => void;

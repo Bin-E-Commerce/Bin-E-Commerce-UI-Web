@@ -6,11 +6,24 @@ import {
     waitFor,
     within,
 } from '@testing-library/react';
+import { useState } from 'react';
 import { ImageSearchPanel } from './ImageSearchPanel';
 import type { ImageSearchPanelProps } from '../../types/image-search.types';
 import { createImageRegionFile } from '../../utils/image-search-region';
 
 jest.mock('../../utils/image-search-region');
+
+// Mô phỏng trang cha giữ trạng thái dialog để test được đường mở và đóng thực tế.
+function ControlledImageSearchPanel(props: ImageSearchPanelProps) {
+    const [isCropDialogOpen, onCropDialogOpenChange] = useState(false);
+    return (
+        <ImageSearchPanel
+            {...props}
+            isCropDialogOpen={isCropDialogOpen}
+            onCropDialogOpenChange={onCropDialogOpenChange}
+        />
+    );
+}
 
 describe('ImageSearchPanel', () => {
     let mockProps: ImageSearchPanelProps;
@@ -23,12 +36,14 @@ describe('ImageSearchPanel', () => {
             isSearching: false,
             hasActiveSearch: false,
             hasImageCrop: false,
+            isCropDialogOpen: false,
             errorMessage: null,
             retryLabel: null,
             fallbackMode: false,
             mode: null,
             onSelectImage: jest.fn(),
             onCropImage: jest.fn(),
+            onCropDialogOpenChange: jest.fn(),
             onStartSearch: jest.fn(),
             onClearImage: jest.fn(),
             onRetry: jest.fn(),
@@ -81,6 +96,11 @@ describe('ImageSearchPanel', () => {
             },
         );
         expect(mockProps.onStartSearch).not.toHaveBeenCalled();
+        await waitFor(() =>
+            expect(
+                screen.getByRole('button', { name: 'Tìm tương tự' }),
+            ).toHaveFocus(),
+        );
     });
 
     // Có thể quay lại toàn ảnh từ cùng hộp thoại và giữ nguyên ảnh gốc ở preview.
@@ -119,7 +139,7 @@ describe('ImageSearchPanel', () => {
     function renderTarget(
         overrides: Partial<ImageSearchPanelProps> = {},
     ): void {
-        render(<ImageSearchPanel {...mockProps} {...overrides} />);
+        render(<ControlledImageSearchPanel {...mockProps} {...overrides} />);
     }
 
     // Ảnh chưa chọn thì nút tìm bị khóa và input chỉ nhận đúng ba MIME public.
@@ -173,6 +193,72 @@ describe('ImageSearchPanel', () => {
         expect(mockProps.onSelectImage).toHaveBeenCalledWith(file);
         expect(mockProps.onSelectImage).toHaveBeenCalledTimes(1);
     });
+
+    // Tên screenshot quen thuộc mở gợi ý trước khi tìm, còn bấm gợi ý chỉ mở ảnh tại chỗ.
+    it.each([
+        'Screenshot20261126.png',
+        'Screen Shot - shop.webp',
+        'Ảnh chụp màn hình 2026.jpg',
+    ])('should offer crop guidance for %s without uploading', (name) => {
+        // Arrange
+        const screenshot = new File(['screenshot'], name, {
+            type: 'image/png',
+        });
+        renderTarget({
+            selectedImage: screenshot,
+            previewUrl: 'blob:original',
+        });
+
+        // Act
+        fireEvent.click(
+            screen.getByRole('button', { name: 'Khoanh ảnh sản phẩm' }),
+        );
+
+        // Assert
+        expect(screen.getByRole('dialog')).toHaveTextContent(
+            'Giữ trọn dáng món bạn cần tìm.',
+        );
+        expect(
+            screen.getByText('Ảnh có vẻ là ảnh chụp màn hình.'),
+        ).toBeInTheDocument();
+        expect(mockProps.onCropImage).not.toHaveBeenCalled();
+        expect(mockProps.onStartSearch).not.toHaveBeenCalled();
+    });
+
+    // Ảnh thường và ảnh đã được khoanh giữ tương tác cũ, tránh nhắc người dùng lặp lại thao tác.
+    it.each([
+        { name: 'aotest.webp', hasImageCrop: false, hasActiveSearch: false },
+        {
+            name: 'screenshotless.png',
+            hasImageCrop: false,
+            hasActiveSearch: false,
+        },
+        { name: 'screenshot.png', hasImageCrop: true, hasActiveSearch: false },
+        { name: 'screenshot.png', hasImageCrop: false, hasActiveSearch: true },
+    ])(
+        'should suppress the pre-search hint for %j',
+        ({ name, hasImageCrop, hasActiveSearch }) => {
+            // Arrange
+            const selectedImage = new File(['photo'], name, {
+                type: 'image/png',
+            });
+
+            // Act
+            renderTarget({
+                selectedImage,
+                previewUrl: 'blob:original',
+                hasImageCrop,
+                hasActiveSearch,
+            });
+
+            // Assert
+            expect(
+                screen.queryByText('Ảnh có vẻ là ảnh chụp màn hình.'),
+            ).not.toBeInTheDocument();
+            expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+            expect(mockProps.onStartSearch).not.toHaveBeenCalled();
+        },
+    );
 
     // Preview hiển thị file hiện tại và thao tác xóa được chuyển về hook để thu hồi object URL/session.
     it('should render the selected preview and clear it on request', () => {

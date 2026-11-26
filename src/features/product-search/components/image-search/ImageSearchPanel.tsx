@@ -9,40 +9,69 @@ import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import type { ImageSearchPanelProps } from '../../types/image-search.types';
+import { isScreenshotFileName } from '../../utils/image-search';
 import { ImageSearchRegionDialog } from './ImageSearchRegionDialog';
 
 // Giữ file picker đồng bộ với API upload chỉ nhận một ảnh raster.
 const IMAGE_ACCEPT = 'image/jpeg,image/png,image/webp';
 
-// Trình bày ảnh gốc và trạng thái tìm; dialog tùy chọn vùng, hook sở hữu file upload và session.
+// Trình bày ảnh gốc, gợi ý khoanh và mở dialog theo trạng thái của trang.
+// Chỉ hook gửi file upload sau thao tác tìm; gợi ý không thay đổi ảnh đang dùng.
 export function ImageSearchPanel({
     selectedImage,
     previewUrl,
     isSearching,
     hasActiveSearch,
     hasImageCrop,
+    isCropDialogOpen,
     errorMessage,
     retryLabel,
     fallbackMode,
     mode,
     onSelectImage,
     onCropImage,
+    onCropDialogOpenChange,
     onStartSearch,
     onClearImage,
     onRetry,
 }: ImageSearchPanelProps) {
     const fileInputRef = useRef<HTMLInputElement>(null);
+    const searchButtonRef = useRef<HTMLButtonElement>(null);
     const [isDragActive, setIsDragActive] = useState(false);
-    const [isImagePreviewOpen, setIsImagePreviewOpen] = useState(false);
+    // Gợi ý trước khi tìm. Khi phiên có kết quả, lưới tự xử lý ca rỗng hoặc lỗi.
+    const showScreenshotHint =
+        selectedImage &&
+        previewUrl &&
+        !hasImageCrop &&
+        !hasActiveSearch &&
+        !isSearching &&
+        !fallbackMode &&
+        !errorMessage &&
+        isScreenshotFileName(selectedImage.name);
 
     // Dùng cùng hộp thoại cho xem ảnh lớn và chọn vùng để khách luôn thấy toàn khung gốc.
     function openImagePreview(): void {
-        setIsImagePreviewOpen(true);
+        onCropDialogOpenChange(true);
     }
 
     // Đóng dialog sau khi vùng đã được xác nhận hoặc khi khách chọn dùng ảnh gốc.
     function closeImagePreview(): void {
-        setIsImagePreviewOpen(false);
+        onCropDialogOpenChange(false);
+    }
+
+    // Sau khi lưu crop, đưa focus tới nút tìm để khách thấy bước tiếp theo từ lưới rỗng.
+    // Chờ trang đóng dialog và bỏ khóa của phiên ảnh cũ trước khi chuyển focus.
+    function applyImageCrop(
+        file: File | null,
+        sourcePreviewUrl: string,
+    ): boolean {
+        const applied = onCropImage(file, sourcePreviewUrl);
+        if (applied && file) {
+            window.requestAnimationFrame(() =>
+                searchButtonRef.current?.focus(),
+            );
+        }
+        return applied;
     }
 
     // Mở file picker qua nút shadcn để vùng chọn vẫn hoạt động bằng bàn phím và screen reader.
@@ -126,6 +155,7 @@ export function ImageSearchPanel({
                                 type="button"
                                 variant="ghost"
                                 aria-label="Mở ảnh đã chọn ở kích thước lớn"
+                                aria-haspopup="dialog"
                                 className="relative size-[88px] shrink-0 cursor-zoom-in overflow-hidden rounded-lg border border-neutral-200 bg-white p-1 hover:border-neutral-400 hover:bg-neutral-50"
                                 onClick={openImagePreview}
                             >
@@ -165,6 +195,7 @@ export function ImageSearchPanel({
                                         type="button"
                                         variant="ghost"
                                         size="sm"
+                                        aria-haspopup="dialog"
                                         className="mt-1 h-6 gap-1.5 px-1.5 text-xs text-neutral-700"
                                         disabled={!previewUrl}
                                         onClick={openImagePreview}
@@ -172,7 +203,9 @@ export function ImageSearchPanel({
                                         <Crop aria-hidden="true" />
                                         {hasImageCrop
                                             ? 'Đổi vùng đã chọn'
-                                            : 'Chọn vùng ảnh'}
+                                            : showScreenshotHint
+                                              ? 'Khoanh ảnh sản phẩm'
+                                              : 'Chọn vùng ảnh'}
                                     </Button>
                                     <p className="mt-1 text-xs text-neutral-500">
                                         {(
@@ -228,6 +261,7 @@ export function ImageSearchPanel({
                             </Button>
                         ) : null}
                         <Button
+                            ref={searchButtonRef}
                             type="button"
                             disabled={
                                 !selectedImage || isSearching || hasActiveSearch
@@ -255,6 +289,18 @@ export function ImageSearchPanel({
                     </div>
                 </div>
             </div>
+
+            {showScreenshotHint ? (
+                <p
+                    role="status"
+                    className="mx-3 mb-3 rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2.5 text-xs leading-relaxed text-neutral-700 sm:mx-4"
+                >
+                    <strong className="font-semibold text-neutral-950">
+                        Ảnh có vẻ là ảnh chụp màn hình.
+                    </strong>{' '}
+                    Khoanh riêng sản phẩm để bỏ chữ và thanh giao diện.
+                </p>
+            ) : null}
 
             <div className="flex flex-col gap-2 px-3 pb-3 sm:flex-row sm:items-center sm:justify-between sm:px-4 sm:pb-3">
                 <p className="text-[11px] text-neutral-500">
@@ -316,16 +362,16 @@ export function ImageSearchPanel({
             </div>
 
             <Dialog
-                open={isImagePreviewOpen && Boolean(previewUrl)}
-                onOpenChange={setIsImagePreviewOpen}
+                open={isCropDialogOpen && Boolean(previewUrl)}
+                onOpenChange={onCropDialogOpenChange}
             >
-                {isImagePreviewOpen && selectedImage && previewUrl ? (
+                {isCropDialogOpen && selectedImage && previewUrl ? (
                     <ImageSearchRegionDialog
                         key={previewUrl}
                         imageName={selectedImage.name}
                         previewUrl={previewUrl}
                         hasImageCrop={hasImageCrop}
-                        onCropImage={onCropImage}
+                        onCropImage={applyImageCrop}
                         onClose={closeImagePreview}
                     />
                 ) : null}

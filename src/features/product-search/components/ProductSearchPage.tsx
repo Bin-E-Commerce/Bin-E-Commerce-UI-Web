@@ -4,7 +4,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Filter, LoaderCircle, Search, SlidersHorizontal } from 'lucide-react';
+import {
+    Crop,
+    Filter,
+    LoaderCircle,
+    Search,
+    SlidersHorizontal,
+} from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
@@ -56,6 +62,9 @@ export function ProductSearchPage() {
     const router = useRouter();
     const searchParams = useSearchParams();
     const [priceError, setPriceError] = useState<string | null>(null);
+    const [cropDialogPreviewUrl, setCropDialogPreviewUrl] = useState<
+        string | null
+    >(null);
     const filters = useMemo(
         () => readProductSearchFilters(new URLSearchParams(searchParams)),
         [searchParams],
@@ -98,6 +107,14 @@ export function ProductSearchPage() {
         ? imageSearch.sessionQuery.isPlaceholderData
         : searchQuery.isPlaceholderData;
     const totalPages = catalog?.totalPages ?? 0;
+    // Chỉ gợi ý khoanh lại khi phiên ảnh xác nhận tổng kết quả bằng 0.
+    // Trang vượt phạm vi hoặc dữ liệu tạm trong lúc đổi bộ lọc không phải là ca tìm thất bại.
+    const canCropEmptyImageSearch =
+        isImageResultsMode &&
+        !imageSearch.isSearching &&
+        !isResultsPlaceholderData &&
+        catalog?.total === 0 &&
+        Boolean(imageSearch.previewUrl);
     const hasPriceOrRatingFilter = Boolean(
         filters.minPrice !== undefined ||
             filters.maxPrice !== undefined ||
@@ -260,6 +277,16 @@ export function ProductSearchPage() {
         void searchQuery.refetch();
     }
 
+    // Hai điểm mở cùng dialog. Gắn lần mở với URL hiện tại để thay hoặc xóa ảnh sẽ đóng dialog cũ.
+    function setImageCropDialogOpen(open: boolean): void {
+        setCropDialogPreviewUrl(open ? imageSearch.previewUrl : null);
+    }
+
+    // Mở từ lưới trống mà không tự sửa ảnh, bộ lọc hoặc khởi động request mới.
+    function cropAfterEmptySearch(): void {
+        setImageCropDialogOpen(true);
+    }
+
     if (
         searchScope === 'products' &&
         searchQuery.isPending &&
@@ -317,12 +344,17 @@ export function ProductSearchPage() {
                             isSearching={imageSearch.isSearching}
                             hasActiveSearch={imageSearch.isImageSessionActive}
                             hasImageCrop={imageSearch.hasImageCrop}
+                            isCropDialogOpen={
+                                cropDialogPreviewUrl !== null &&
+                                cropDialogPreviewUrl === imageSearch.previewUrl
+                            }
                             errorMessage={imageSearch.errorMessage}
                             retryLabel={imageSearch.retryLabel}
                             fallbackMode={imageSearch.fallbackMode}
                             mode={imageSearch.mode}
                             onSelectImage={imageSearch.selectImage}
                             onCropImage={imageSearch.cropImage}
+                            onCropDialogOpenChange={setImageCropDialogOpen}
                             onStartSearch={handleStartImageSearch}
                             onClearImage={imageSearch.clearImage}
                             onRetry={imageSearch.retryImageSearch}
@@ -632,18 +664,40 @@ export function ProductSearchPage() {
                                     </p>
                                     <p className="mx-auto mt-1 max-w-lg text-sm text-neutral-500">
                                         {isImageResultsMode
-                                            ? 'Thử đổi ảnh, thêm mô tả chữ hoặc bỏ bớt bộ lọc để mở rộng kết quả.'
+                                            ? canCropEmptyImageSearch
+                                                ? 'Khoanh riêng món cần tìm và giữ trọn dáng sản phẩm. Bạn cũng có thể đổi ảnh hoặc điều chỉnh bộ lọc.'
+                                                : 'Thử đổi ảnh hoặc điều chỉnh bộ lọc để mở rộng kết quả.'
                                             : 'Thử từ khóa ngắn hơn, kiểm tra chính tả hoặc bỏ dấu tiếng Việt. Bạn cũng có thể xóa bộ lọc để mở rộng kết quả.'}
                                     </p>
-                                    {hasPriceOrRatingFilter ? (
-                                        <Button
-                                            type="button"
-                                            variant="outline"
-                                            className="mt-5 h-10 rounded-xl px-4"
-                                            onClick={clearFilters}
-                                        >
-                                            Xóa bộ lọc
-                                        </Button>
+                                    {canCropEmptyImageSearch ||
+                                    hasPriceOrRatingFilter ? (
+                                        <div className="mt-5 flex flex-wrap justify-center gap-2">
+                                            {canCropEmptyImageSearch ? (
+                                                <Button
+                                                    type="button"
+                                                    aria-haspopup="dialog"
+                                                    className="h-10 rounded-xl px-4"
+                                                    onClick={
+                                                        cropAfterEmptySearch
+                                                    }
+                                                >
+                                                    <Crop aria-hidden="true" />
+                                                    {imageSearch.hasImageCrop
+                                                        ? 'Khoanh lại sản phẩm'
+                                                        : 'Khoanh ảnh sản phẩm'}
+                                                </Button>
+                                            ) : null}
+                                            {hasPriceOrRatingFilter ? (
+                                                <Button
+                                                    type="button"
+                                                    variant="outline"
+                                                    className="h-10 rounded-xl px-4"
+                                                    onClick={clearFilters}
+                                                >
+                                                    Xóa bộ lọc
+                                                </Button>
+                                            ) : null}
+                                        </div>
                                     ) : null}
                                 </div>
                             ) : null}

@@ -180,7 +180,8 @@ export function ImageSearchRegionDialog({
             <DialogHeader className="pr-8">
                 <DialogTitle>Chọn vùng tìm kiếm</DialogTitle>
                 <DialogDescription>
-                    Khoanh món bạn cần tìm, nhất là khi ảnh có nhiều sản phẩm.
+                    Giữ trọn dáng món bạn cần tìm. Nếu dùng ảnh chụp màn hình,
+                    hãy bỏ phần chữ và thanh giao diện quanh ảnh sản phẩm.
                 </DialogDescription>
                 <p className="truncate text-xs text-neutral-600">{imageName}</p>
             </DialogHeader>
