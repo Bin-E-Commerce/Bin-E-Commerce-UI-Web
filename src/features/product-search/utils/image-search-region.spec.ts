@@ -1,5 +1,8 @@
 // Kiểm tra tọa độ pixel và định dạng crop ở biên Canvas mà không gửi ảnh lên API.
-import { createImageRegionFile } from './image-search-region';
+import {
+    createImageRegionFile,
+    expandImageSearchRegion,
+} from './image-search-region';
 
 const region = { left: 0.25, top: 0.25, width: 0.75, height: 0.5 };
 
@@ -12,6 +15,24 @@ function createSourceImage(width: number, height: number): HTMLImageElement {
     });
     return source;
 }
+
+describe('expandImageSearchRegion', () => {
+    // Vùng ở sát biên chỉ nới về phía còn pixel và không làm mất phần đã chọn.
+    it('should preserve the selected area while clamping the expanded frame to the original image', () => {
+        // Arrange
+        const target = expandImageSearchRegion;
+        const selection = { left: 0.01, top: 0.2, width: 0.5, height: 0.79 };
+
+        // Act
+        const expanded = target(selection);
+
+        // Assert
+        expect(expanded.left).toBe(0);
+        expect(expanded.top).toBeCloseTo(0.1052);
+        expect(expanded.left + expanded.width).toBeCloseTo(0.57);
+        expect(expanded.top + expanded.height).toBe(1);
+    });
+});
 
 describe('createImageRegionFile', () => {
     // Khôi phục prototype Canvas để các test khác có thể cung cấp encoder riêng.

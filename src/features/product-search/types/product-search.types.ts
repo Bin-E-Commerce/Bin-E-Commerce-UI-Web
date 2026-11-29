@@ -4,6 +4,7 @@ import type {
     ProductSearchSuggestion,
 } from '@/services/product';
 import type { PublicShopListItem } from '@/services/seller';
+import type { ImageSearchCrop } from './image-search.types';
 
 export type SearchScope = 'products' | 'shops';
 
@@ -34,14 +35,19 @@ export interface ShopSuggestionOption {
 }
 
 export type ProductSearchOption =
-    ProductSuggestionOption | ShopSuggestionOption;
+    | ProductSuggestionOption
+    | ShopSuggestionOption;
 
 export interface ProductSearchBoxProps {
     variant: 'header' | 'page';
     initialQuery?: string;
     searchScope?: SearchScope;
     onSearchScopeChange?: (scope: SearchScope, query: string) => void;
-    onImageSearchStart?: (query: string) => void;
+    onImageSearchStart?: (
+        query: string,
+        file: File,
+        crop?: ImageSearchCrop,
+    ) => void;
 }
 
 export interface SearchOptionRowProps {

@@ -4,6 +4,21 @@ import type { ImageSearchRegion } from '../types/image-search.types';
 const MIN_SOURCE_EDGE = 32;
 // 1120² pixel RGBA vẫn dưới 5 MiB cùng phần đầu và bộ lọc hàng của PNG.
 const MAX_OUTPUT_EDGE = 1120;
+// Chừa bối cảnh quanh sản phẩm mà vẫn giới hạn mức thay đổi sau mỗi lần nới.
+const REGION_MARGIN_FRACTION = 0.12;
+
+// Nới đều theo kích thước vùng hiện tại và kẹp trong ảnh gốc. Hộp thoại dùng kết quả này cho cả preview và file cắt.
+export function expandImageSearchRegion(
+    region: ImageSearchRegion,
+): ImageSearchRegion {
+    const horizontalMargin = region.width * REGION_MARGIN_FRACTION;
+    const verticalMargin = region.height * REGION_MARGIN_FRACTION;
+    const left = Math.max(0, region.left - horizontalMargin);
+    const top = Math.max(0, region.top - verticalMargin);
+    const right = Math.min(1, region.left + region.width + horizontalMargin);
+    const bottom = Math.min(1, region.top + region.height + verticalMargin);
+    return { left, top, width: right - left, height: bottom - top };
+}
 
 // Cắt theo pixel thật của ảnh đã decode để vùng chọn đúng ở mọi kích thước màn hình.
 // Giới hạn độ phân giải đầu ra để tránh canvas quá lớn; server vẫn xác thực file.

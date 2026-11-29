@@ -165,7 +165,10 @@ describe('useImageSearch', () => {
         const original = new File(['original'], 'original.png', {
             type: 'image/png',
         });
-        const crop = new File(['crop'], 'vung-anh.png', { type: 'image/png' });
+        const crop = {
+            file: new File(['crop'], 'vung-anh.png', { type: 'image/png' }),
+            region: { left: 0.1, top: 0.2, width: 0.5, height: 0.6 },
+        };
 
         // Act
         act(() => result.current.selectImage(original));
@@ -179,13 +182,14 @@ describe('useImageSearch', () => {
         // Assert
         await waitFor(() => expect(result.current.searchId).toBe('session-1'));
         expect(mockSearch).toHaveBeenCalledWith(
-            crop,
+            crop.file,
             expect.any(Object),
             expect.any(AbortSignal),
         );
         expect(result.current.selectedImage).toBe(original);
         expect(result.current.previewUrl).toBe('blob:image-search');
         expect(result.current.hasImageCrop).toBe(true);
+        expect(result.current.imageCropRegion).toEqual(crop.region);
 
         // Xóa nguồn trong khi tác vụ canvas còn treo thì kết quả của nguồn cũ không thể mở lại ảnh.
         act(() => result.current.clearImage());

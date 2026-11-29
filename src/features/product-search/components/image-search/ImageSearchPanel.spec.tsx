@@ -82,7 +82,10 @@ describe('ImageSearchPanel', () => {
         // Assert
         await waitFor(() =>
             expect(mockProps.onCropImage).toHaveBeenCalledWith(
-                cropped,
+                {
+                    file: cropped,
+                    region: { left: 0.3, top: 0.25, width: 0.5, height: 0.5 },
+                },
                 'blob:test-preview',
             ),
         );
@@ -307,8 +310,8 @@ describe('ImageSearchPanel', () => {
         ).toHaveAttribute('src', 'blob:test-preview');
     });
 
-    // Loading phản ánh request đang chạy và khóa submit để một ảnh không tạo nhiều POST đồng thời từ UI.
-    it('should show an accessible searching state while the request is pending', () => {
+    // Khi chờ, nút gửi bị khóa và nhãn kết quả cũ nhường chỗ cho thông báo tải của trang.
+    it('should disable submit and hide previous results while searching', () => {
         // Arrange
         const selectedImage = new File(['shoe image'], 'giay.png', {
             type: 'image/png',
@@ -324,16 +327,11 @@ describe('ImageSearchPanel', () => {
 
         // Assert
         expect(
-            screen
-                .getByText('Đang tìm sản phẩm tương tự…')
-                .closest('[role="status"]'),
-        ).toBeInTheDocument();
-        expect(
             screen.getByRole('button', { name: 'Đang tìm…' }),
         ).toBeDisabled();
         expect(
-            screen.getByText('Kết quả kết hợp ảnh và mô tả chữ.'),
-        ).toBeInTheDocument();
+            screen.queryByText('Kết quả kết hợp ảnh và mô tả chữ.'),
+        ).not.toBeInTheDocument();
     });
 
     // Lỗi/fallback có copy riêng và nút retry gọi đúng callback do hook chọn theo loại lỗi.

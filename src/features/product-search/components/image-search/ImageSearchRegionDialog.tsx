@@ -3,8 +3,8 @@
 
 import Image from 'next/image';
 import { useId, useRef, useState } from 'react';
-import type { KeyboardEvent, PointerEvent } from 'react';
-import { Crop } from 'lucide-react';
+import type { KeyboardEvent, PointerEvent, SyntheticEvent } from 'react';
+import { Check, Crop, Expand, ImageIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
     DialogContent,
@@ -14,21 +14,36 @@ import {
     DialogTitle,
 } from '@/components/ui/dialog';
 import type {
+    ImageSearchCropDrag,
     ImageSearchRegion,
     ImageSearchRegionDialogProps,
     ImageSearchRegionPoint,
 } from '../../types/image-search.types';
-import { createImageRegionFile } from '../../utils/image-search-region';
+import {
+    createImageRegionFile,
+    expandImageSearchRegion,
+} from '../../utils/image-search-region';
 
 const MIN_REGION_FRACTION = 0.05;
 const KEYBOARD_STEP = 0.05;
+const cornerHandles = [
+    { id: 'top-left', x: 0, y: 0, cursor: 'cursor-nwse-resize' },
+    { id: 'top-right', x: 1, y: 0, cursor: 'cursor-nesw-resize' },
+    { id: 'bottom-left', x: 0, y: 1, cursor: 'cursor-nesw-resize' },
+    { id: 'bottom-right', x: 1, y: 1, cursor: 'cursor-nwse-resize' },
+] as const;
+
+// Giữ tọa độ chuẩn hóa trong phạm vi ảnh khi kéo qua mép hoặc chỉnh bằng phím.
+function clamp(value: number, max: number): number {
+    return Math.max(0, Math.min(max, value));
+}
 
 // Dùng tọa độ tương đối vì cùng ảnh có thể thay đổi kích thước khi xoay hoặc thu màn hình.
 function getRegionPoint(event: PointerEvent<HTMLButtonElement>) {
     const rect = event.currentTarget.getBoundingClientRect();
     return {
-        x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
-        y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
+        x: clamp((event.clientX - rect.left) / rect.width, 1),
+        y: clamp((event.clientY - rect.top) / rect.height, 1),
     };
 }
 
@@ -42,58 +57,124 @@ function toRegion(start: ImageSearchRegionPoint, end: ImageSearchRegionPoint) {
     };
 }
 
-// Tách crop khỏi panel để việc kéo vùng không render lại lưới kết quả hay phát sinh request.
+// Khi kéo bên trong, giữ kích thước và chỉ thay vị trí. Vẽ mới hoặc kéo tay nắm giữ một góc cố định.
+function regionFromDrag(
+    drag: ImageSearchCropDrag,
+    point: ImageSearchRegionPoint,
+): ImageSearchRegion {
+    const { start, previous } = drag;
+    if (drag.mode !== 'move' || !previous) return toRegion(start, point);
+    return {
+        ...previous,
+        left: clamp(previous.left + point.x - start.x, 1 - previous.width),
+        top: clamp(previous.top + point.y - start.y, 1 - previous.height),
+    };
+}
+
+// Đánh giá kích thước để thao tác click hoặc chạm ngắn không ghi đè vùng đã chọn.
+function isUsableRegion(region: ImageSearchRegion): boolean {
+    return (
+        region.width >= MIN_REGION_FRACTION &&
+        region.height >= MIN_REGION_FRACTION
+    );
+}
+
+// Chỉnh vùng trên ảnh gốc và dựng preview bằng CSS để kéo khung không phải mã hóa từng lần.
+// Giữ ảnh và thao tác chính trong tầm nhìn trên màn hình hẹp. Canvas chỉ chạy sau khi khách xác nhận.
 export function ImageSearchRegionDialog({
     imageName,
     previewUrl,
     hasImageCrop,
+    initialRegion,
+    returnFocus,
     onCropImage,
     onClose,
 }: ImageSearchRegionDialogProps) {
     const helpId = useId();
     const imageRef = useRef<HTMLImageElement>(null);
-    const startRef = useRef<ImageSearchRegionPoint | null>(null);
+    const dragRef = useRef<ImageSearchCropDrag | null>(null);
     const encodingRef = useRef(false);
-    const [region, setRegion] = useState<ImageSearchRegion | null>(null);
+    const [region, setRegion] = useState<ImageSearchRegion | null>(
+        initialRegion ?? null,
+    );
+    const [sourceAspect, setSourceAspect] = useState(0);
     const [isEncoding, setIsEncoding] = useState(false);
     const [hasError, setHasError] = useState(false);
-    const hasRegion =
-        region !== null &&
-        region.width >= MIN_REGION_FRACTION &&
-        region.height >= MIN_REGION_FRACTION;
+    const hasRegion = region !== null && isUsableRegion(region);
+    const canExpandRegion =
+        hasRegion && (region.width < 1 || region.height < 1);
+    const cropAspect = hasRegion
+        ? (sourceAspect * region.width) / region.height
+        : 0;
 
-    // Capture pointer để kéo tới sát mép hoặc ra khỏi ảnh vẫn kết thúc được vùng.
+    // Tay nắm giữ góc đối diện cố định. Kéo trong vùng thì di chuyển khung, kéo ngoài vùng thì vẽ mới.
+    // Lưu vùng trước khi kéo để có thể hoàn tác nếu thao tác bị gián đoạn hoặc kết thúc quá nhỏ.
     function handleStart(event: PointerEvent<HTMLButtonElement>): void {
         if (!event.isPrimary || event.button !== 0 || encodingRef.current)
             return;
         if (!imageRef.current?.naturalWidth) return;
-        startRef.current = getRegionPoint(event);
+        const point = getRegionPoint(event);
+        const previous = hasRegion ? region : null;
+        const cornerId =
+            event.target instanceof HTMLElement
+                ? event.target.dataset.cropCorner
+                : undefined;
+        const corner = cornerHandles.find(({ id }) => id === cornerId);
+        if (corner && previous) {
+            dragRef.current = {
+                mode: 'resize',
+                previous,
+                start: {
+                    x: previous.left + (1 - corner.x) * previous.width,
+                    y: previous.top + (1 - corner.y) * previous.height,
+                },
+            };
+        } else {
+            const isInside =
+                previous &&
+                point.x >= previous.left &&
+                point.x <= previous.left + previous.width &&
+                point.y >= previous.top &&
+                point.y <= previous.top + previous.height;
+            dragRef.current = {
+                mode: isInside ? 'move' : 'draw',
+                previous,
+                start: point,
+            };
+        }
         setHasError(false);
+        // Giữ thao tác liên tục khi tay kéo ra ngoài biên của ảnh.
         event.currentTarget.setPointerCapture(event.pointerId);
     }
 
     // Tiến độ kéo chỉ thay lớp hiển thị trên ảnh, không mã hóa từng khung.
     function handleMove(event: PointerEvent<HTMLButtonElement>): void {
-        if (event.isPrimary && startRef.current) {
-            setRegion(toRegion(startRef.current, getRegionPoint(event)));
+        if (event.isPrimary && dragRef.current) {
+            setRegion(regionFromDrag(dragRef.current, getRegionPoint(event)));
         }
     }
 
     // Click dùng để focus; chỉ cập nhật vùng nếu thao tác kéo tạo vùng đủ lớn.
     function handleEnd(event: PointerEvent<HTMLButtonElement>): void {
-        if (!event.isPrimary || !startRef.current) return;
-        const nextRegion = toRegion(startRef.current, getRegionPoint(event));
-        startRef.current = null;
-        if (
-            nextRegion.width >= MIN_REGION_FRACTION &&
-            nextRegion.height >= MIN_REGION_FRACTION
-        )
-            setRegion(nextRegion);
+        const drag = dragRef.current;
+        if (!event.isPrimary || !drag) return;
+        dragRef.current = null;
+        const nextRegion = regionFromDrag(drag, getRegionPoint(event));
+        setRegion(isUsableRegion(nextRegion) ? nextRegion : drag.previous);
     }
 
-    // Hủy thao tác dang dở khi thiết bị thu hồi pointer, ví dụ khi chuyển tab.
+    // Khôi phục vùng hợp lệ gần nhất nếu thiết bị thu hồi pointer trước khi thả.
     function handleCancel(): void {
-        startRef.current = null;
+        const drag = dragRef.current;
+        if (!drag) return;
+        dragRef.current = null;
+        setRegion(drag.previous);
+    }
+
+    // Giữ tỷ lệ thật của ảnh cho ô xem trước, kể cả khi ảnh gốc được co để vừa màn hình.
+    function handleImageLoad(event: SyntheticEvent<HTMLImageElement>): void {
+        const { naturalWidth, naturalHeight } = event.currentTarget;
+        if (naturalHeight) setSourceAspect(naturalWidth / naturalHeight);
     }
 
     // Mũi tên di chuyển khung; Shift cùng mũi tên chỉnh kích thước.
@@ -160,7 +241,7 @@ export function ImageSearchRegionDialog({
             const file = await createImageRegionFile(image, region);
             // Bỏ kết quả canvas nếu khách đóng hộp thoại trước khi tạo xong.
             if (imageRef.current !== image) return;
-            if (onCropImage(file, previewUrl)) onClose();
+            if (onCropImage({ file, region }, previewUrl)) onClose();
             else setHasError(true);
         } catch {
             if (imageRef.current === image) setHasError(true);
@@ -170,74 +251,202 @@ export function ImageSearchRegionDialog({
         }
     }
 
+    // Hiện vùng rộng hơn trên ảnh và preview trước khi xác nhận. Giữ khách quyết định nếu gần món khác.
+    function expandRegion(): void {
+        if (!canExpandRegion || !region || encodingRef.current) return;
+        setRegion(expandImageSearchRegion(region));
+        setHasError(false);
+    }
+
     // Dùng lại nguồn đã tải lên trước đó, phiên cũ được hủy qua đúng callback thay vùng.
     function useOriginal(): void {
         if (!hasImageCrop || onCropImage(null, previewUrl)) onClose();
     }
 
     return (
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-2xl">
-            <DialogHeader className="pr-8">
-                <DialogTitle>Chọn vùng tìm kiếm</DialogTitle>
-                <DialogDescription>
-                    Giữ trọn dáng món bạn cần tìm. Nếu dùng ảnh chụp màn hình,
-                    hãy bỏ phần chữ và thanh giao diện quanh ảnh sản phẩm.
-                </DialogDescription>
-                <p className="truncate text-xs text-neutral-600">{imageName}</p>
+        <DialogContent
+            finalFocus={returnFocus}
+            overlayClassName="bg-neutral-950/55 motion-reduce:animate-none"
+            className="flex max-h-[calc(100dvh-1.5rem)] w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden rounded-2xl bg-white p-0 shadow-2xl ring-neutral-900/10 sm:max-w-none md:max-w-4xl motion-reduce:animate-none [&_[data-slot=dialog-close]]:top-4 [&_[data-slot=dialog-close]]:right-4 [&_[data-slot=dialog-close]]:rounded-full [&_[data-slot=dialog-close]]:bg-neutral-100"
+        >
+            <DialogHeader className="flex-row items-center gap-3 border-b border-neutral-200 px-4 py-4 pr-14 md:gap-3.5 md:px-6 md:py-5 md:pr-14">
+                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-neutral-950 text-white shadow-xs md:size-12">
+                    <Crop aria-hidden="true" className="size-5" />
+                </span>
+                <div className="min-w-0 space-y-1">
+                    <DialogTitle className="text-base leading-tight font-semibold tracking-tight text-neutral-950 sm:text-lg md:text-xl">
+                        Chọn vùng tìm kiếm
+                    </DialogTitle>
+                    <DialogDescription className="text-xs leading-relaxed text-neutral-600 md:text-sm">
+                        Khoanh món bạn muốn tìm.
+                    </DialogDescription>
+                </div>
             </DialogHeader>
-            <div className="grid justify-items-center gap-2 rounded-xl bg-neutral-100 px-2 py-3 sm:px-4">
-                <Button
-                    type="button"
-                    variant="ghost"
-                    aria-label="Ảnh đầy đủ bạn đã chọn để tìm sản phẩm tương tự"
-                    aria-describedby={helpId}
-                    disabled={isEncoding}
-                    className="relative block h-auto max-w-full touch-none cursor-crosshair overflow-hidden rounded-lg border-0 p-0 active:not-aria-[haspopup]:scale-100"
-                    onPointerDown={handleStart}
-                    onPointerMove={handleMove}
-                    onPointerUp={handleEnd}
-                    onPointerCancel={handleCancel}
-                    onKeyDown={handleKeyboard}
-                >
-                    <Image
-                        ref={imageRef}
-                        src={previewUrl}
-                        alt="Ảnh đầy đủ bạn đã chọn để tìm sản phẩm tương tự"
-                        unoptimized
-                        width={1200}
-                        height={1200}
-                        draggable={false}
-                        className="block h-auto max-h-[52dvh] w-auto max-w-full select-none"
-                    />
-                    {region ? (
-                        <span
-                            aria-hidden="true"
-                            className="pointer-events-none absolute border-2 border-white shadow-[0_0_0_999px_rgba(0,0,0,0.5)]"
-                            style={{
-                                left: `${region.left * 100}%`,
-                                top: `${region.top * 100}%`,
-                                width: `${region.width * 100}%`,
-                                height: `${region.height * 100}%`,
-                            }}
-                        />
-                    ) : null}
-                </Button>
-                <p id={helpId} className="text-center text-xs text-neutral-600">
-                    Kéo để khoanh vùng. Dùng phím mũi tên để di chuyển, thêm
-                    Shift để đổi kích thước.
+            <div className="min-h-0 overflow-y-auto bg-neutral-50 px-3 py-3 md:px-6 md:py-5">
+                <div className="grid min-w-0 gap-3 md:grid-cols-[minmax(0,1fr)_12.5rem] md:gap-4">
+                    <div className="grid min-w-0 grid-rows-[minmax(0,1fr)_auto] overflow-hidden rounded-xl border border-neutral-800 bg-neutral-900 shadow-xs">
+                        <div className="grid min-w-0 place-items-center bg-[radial-gradient(ellipse_at_top,#343434,#171717_75%)] p-3 md:p-5">
+                            <Button
+                                type="button"
+                                variant="ghost"
+                                aria-label="Ảnh đầy đủ bạn đã chọn để tìm sản phẩm tương tự"
+                                aria-describedby={helpId}
+                                disabled={isEncoding}
+                                className="relative block h-auto max-w-full touch-none cursor-crosshair overflow-hidden rounded-sm border-0 p-0 shadow-[0_12px_32px_-12px_rgba(0,0,0,0.65)] focus-visible:ring-white/80 active:not-aria-[haspopup]:scale-100"
+                                onPointerDown={handleStart}
+                                onPointerMove={handleMove}
+                                onPointerUp={handleEnd}
+                                onPointerCancel={handleCancel}
+                                onLostPointerCapture={handleCancel}
+                                onKeyDown={handleKeyboard}
+                            >
+                                <Image
+                                    ref={imageRef}
+                                    src={previewUrl}
+                                    alt="Ảnh đầy đủ bạn đã chọn để tìm sản phẩm tương tự"
+                                    unoptimized
+                                    width={1200}
+                                    height={1200}
+                                    draggable={false}
+                                    onLoad={handleImageLoad}
+                                    className="pointer-events-none block h-auto max-h-[40dvh] w-auto max-w-full select-none object-contain md:max-h-[49dvh]"
+                                />
+                                {region ? (
+                                    <span
+                                        aria-hidden="true"
+                                        className="absolute cursor-move border border-white shadow-[0_0_0_999px_rgba(0,0,0,0.57),inset_0_0_0_1px_rgba(0,0,0,0.18)]"
+                                        style={{
+                                            left: `${region.left * 100}%`,
+                                            top: `${region.top * 100}%`,
+                                            width: `${region.width * 100}%`,
+                                            height: `${region.height * 100}%`,
+                                        }}
+                                    >
+                                        {hasRegion ? (
+                                            <>
+                                                <span className="pointer-events-none absolute inset-y-0 left-1/3 border-l border-white/35" />
+                                                <span className="pointer-events-none absolute inset-y-0 right-1/3 border-l border-white/35" />
+                                                <span className="pointer-events-none absolute inset-x-0 top-1/3 border-t border-white/35" />
+                                                <span className="pointer-events-none absolute inset-x-0 bottom-1/3 border-t border-white/35" />
+                                            </>
+                                        ) : null}
+                                        {hasRegion
+                                            ? cornerHandles.map(
+                                                  ({ id, x, y, cursor }) => (
+                                                      <span
+                                                          key={id}
+                                                          data-crop-corner={id}
+                                                          className={`absolute grid size-7 -translate-x-1/2 -translate-y-1/2 place-items-center ${cursor}`}
+                                                          style={{
+                                                              left: `${x * 100}%`,
+                                                              top: `${y * 100}%`,
+                                                          }}
+                                                      >
+                                                          <span className="pointer-events-none size-2.5 rounded-[3px] bg-white shadow-[0_0_0_1px_rgba(0,0,0,0.42)]" />
+                                                      </span>
+                                                  ),
+                                              )
+                                            : null}
+                                    </span>
+                                ) : null}
+                            </Button>
+                        </div>
+                        <div
+                            className="flex min-w-0 items-center gap-2 border-t border-white/10 px-3 py-2.5 text-neutral-200"
+                            title={imageName}
+                        >
+                            <ImageIcon
+                                aria-hidden="true"
+                                className="size-3.5 shrink-0 text-neutral-400"
+                            />
+                            <p className="truncate text-xs">{imageName}</p>
+                        </div>
+                    </div>
+                    <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 self-start rounded-xl border border-neutral-200 bg-white p-3 shadow-xs md:grid-cols-1 md:gap-3">
+                        <div className="col-start-2 row-start-1 min-w-0 md:col-start-1">
+                            <p className="text-sm font-semibold tracking-tight text-neutral-950">
+                                Vùng dùng để tìm
+                            </p>
+                            <p className="mt-0.5 text-xs leading-snug text-neutral-600">
+                                {hasRegion
+                                    ? 'Chỉ phần ảnh trong khung'
+                                    : 'Chưa khoanh vùng'}
+                            </p>
+                        </div>
+                        <div className="col-start-1 row-span-2 row-start-1 flex aspect-[4/3] items-center justify-center overflow-hidden rounded-lg border border-neutral-200 bg-neutral-100 md:row-span-1 md:row-start-2">
+                            {hasRegion && cropAspect > 0 ? (
+                                <div
+                                    className="relative overflow-hidden bg-white"
+                                    style={{
+                                        width: `${Math.min(1, cropAspect / (4 / 3)) * 100}%`,
+                                        height: `${Math.min(1, 4 / 3 / cropAspect) * 100}%`,
+                                    }}
+                                >
+                                    {/* Bù tỷ lệ và vị trí để chỉ hiện đúng vùng; mỗi lần kéo không cần tạo canvas. */}
+                                    <Image
+                                        src={previewUrl}
+                                        alt="Xem trước vùng ảnh sẽ dùng để tìm"
+                                        width={1200}
+                                        height={1200}
+                                        unoptimized
+                                        className="absolute max-w-none"
+                                        style={{
+                                            width: `${100 / region.width}%`,
+                                            height: `${100 / region.height}%`,
+                                            left: `${(-100 * region.left) / region.width}%`,
+                                            top: `${(-100 * region.top) / region.height}%`,
+                                        }}
+                                    />
+                                </div>
+                            ) : (
+                                <span className="grid size-9 place-items-center rounded-lg border border-dashed border-neutral-300 bg-white">
+                                    <Crop
+                                        aria-hidden="true"
+                                        className="size-4 text-neutral-500"
+                                    />
+                                </span>
+                            )}
+                        </div>
+                        <p className="col-start-2 row-start-2 text-xs leading-relaxed text-neutral-600 md:col-start-1 md:row-start-3">
+                            Kéo để khoanh, kéo góc để chỉnh kích thước. Giữ trọn
+                            dáng món bạn cần tìm.
+                        </p>
+                        {hasRegion ? (
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                className="col-span-full justify-self-start md:justify-self-stretch"
+                                onClick={expandRegion}
+                                disabled={!canExpandRegion || isEncoding}
+                            >
+                                <Expand aria-hidden="true" />
+                                Nới khung
+                            </Button>
+                        ) : null}
+                    </div>
+                </div>
+                <p id={helpId} className="sr-only">
+                    Dùng phím mũi tên để tạo hoặc di chuyển khung, thêm Shift để
+                    đổi kích thước.
                 </p>
+                {hasError ? (
+                    <p
+                        role="alert"
+                        className="mt-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-800"
+                    >
+                        Chưa tạo được vùng ảnh. Hãy chọn vùng lớn hơn hoặc thử
+                        lại.
+                    </p>
+                ) : null}
             </div>
-            {hasError ? (
-                <p role="alert" className="text-sm text-destructive">
-                    Chưa tạo được vùng ảnh. Hãy chọn vùng lớn hơn hoặc thử lại.
-                </p>
-            ) : null}
-            <DialogFooter>
+            <DialogFooter className="m-0 grid shrink-0 grid-cols-2 gap-2.5 rounded-none border-neutral-200 bg-white px-3 py-3 md:flex md:items-center md:justify-end md:px-6 md:py-4">
                 <Button
                     type="button"
                     variant="outline"
                     onClick={useOriginal}
                     disabled={isEncoding}
+                    className="h-10 rounded-lg px-2 text-xs sm:text-sm md:px-4"
                 >
                     Dùng toàn ảnh
                 </Button>
@@ -245,8 +454,12 @@ export function ImageSearchRegionDialog({
                     type="button"
                     onClick={applyRegion}
                     disabled={!hasRegion || isEncoding}
+                    className="h-10 gap-1.5 rounded-lg px-2 text-xs shadow-xs sm:text-sm md:min-w-40 md:px-4"
                 >
-                    <Crop aria-hidden="true" />
+                    <Check
+                        aria-hidden="true"
+                        className="hidden min-[360px]:block"
+                    />
                     {isEncoding ? 'Đang chuẩn bị…' : 'Dùng vùng đã chọn'}
                 </Button>
             </DialogFooter>

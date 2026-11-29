@@ -26,6 +26,10 @@ import { useProductSearch } from '../hooks/useProductSearch';
 import { useImageSearch } from '@/features/product-search/hooks/image-search/useImageSearch';
 import { useImageSearchIntent } from '@/features/product-search/hooks/image-search/useImageSearchIntent';
 import type {
+    ImageSearchCrop,
+    PendingImageSearch,
+} from '../types/image-search.types';
+import type {
     ProductSearchFilters,
     SearchScope,
 } from '../types/product-search.types';
@@ -38,6 +42,10 @@ import { ProductSearchBox } from './ProductSearchBox';
 import { ProductSearchSkeleton } from './ProductSearchSkeleton';
 import { ShopSearchResults } from './shops/ShopSearchResults';
 import { ImageSearchPanel } from './image-search/ImageSearchPanel';
+import {
+    ImageSearchLoadingStatus,
+    ImageSearchResultsSkeleton,
+} from './image-search/ImageSearchResultsLoading';
 
 // Chuyển giá từ form thành số không âm; chuỗi trống hoặc input sai định dạng không tạo bộ lọc giả.
 function parseOptionalPrice(
@@ -57,7 +65,9 @@ const SEARCH_SORT_LABELS: Record<ProductSearchFilters['sort'], string> = {
     price_desc: 'Giá cao đến thấp',
 };
 
-// Đồng bộ query/filter/page với URL và giữ image session trong client để thay bộ lọc không upload lại ảnh.
+// Đồng bộ query/filter/page với URL và giữ phiên ảnh để đổi bộ lọc không cần gửi lại ảnh.
+// Trong lúc nhận ảnh, đợi upload hoặc đợi dữ liệu phiên, chỉ hiện trạng thái tải.
+// Sau khi có dữ liệu hoặc lỗi, trang chọn lại nguồn kết quả theo phiên và chế độ fallback.
 export function ProductSearchPage() {
     const router = useRouter();
     const searchParams = useSearchParams();
@@ -71,26 +81,37 @@ export function ProductSearchPage() {
     );
     const searchScope: SearchScope =
         searchParams.get('type') === 'shops' ? 'shops' : 'products';
-    const imageSearchIntent = useImageSearchIntent();
+    const { pendingSearch, queueImageSearch, clearPendingSearch } =
+        useImageSearchIntent();
     const imageSearch = useImageSearch(filters, searchScope === 'products');
-    const pendingImage = imageSearchIntent.pendingImage;
-    const clearPendingImage = imageSearchIntent.clearPendingImage;
     const selectImage = imageSearch.selectImage;
     const startImageSearch = imageSearch.startImageSearch;
-    const consumedImageRef = useRef<File | null>(null);
-    const pendingRelevanceImageRef = useRef(false);
+    const currentProductHref =
+        searchScope === 'products' ? buildProductSearchHref(filters, {}) : null;
+    const consumedSearchesRef = useRef(new WeakSet<PendingImageSearch>());
     const isImageResultsMode = imageSearch.isImageSessionActive;
+    // Intent từ trang chủ đã có trước khi effect gửi POST. Phiên mới cũng có một
+    // khoảng ngắn chưa có dữ liệu sau POST, nên giữ cùng trạng thái tải qua cả hai chặng.
+    const isImageSearchLoading =
+        searchScope === 'products' &&
+        (Boolean(pendingSearch) ||
+            imageSearch.isSearching ||
+            (isImageResultsMode &&
+                imageSearch.sessionQuery.isPending &&
+                !imageSearch.sessionQuery.data));
     const isImageSearchError =
         imageSearch.hasRequestError && !imageSearch.fallbackMode;
-    const isImageSearchBlocked = isImageSearchError && !filters.query;
+    const isImageSearchBlocked =
+        isImageSearchError && !filters.query && !isImageSearchLoading;
     const searchQuery = useProductSearch(
         filters,
         searchScope === 'products' &&
+            !isImageSearchLoading &&
             !isImageResultsMode &&
             !isImageSearchBlocked,
     );
     const catalog =
-        searchScope !== 'products'
+        searchScope !== 'products' || isImageSearchLoading
             ? undefined
             : isImageResultsMode
               ? imageSearch.sessionQuery.data
@@ -100,9 +121,11 @@ export function ProductSearchPage() {
     const isResultsFetching = isImageResultsMode
         ? imageSearch.sessionQuery.isFetching
         : searchQuery.isFetching;
-    const isResultsError = isImageResultsMode
-        ? imageSearch.sessionQuery.isError
-        : searchQuery.isError;
+    const isResultsError =
+        !isImageSearchLoading &&
+        (isImageResultsMode
+            ? imageSearch.sessionQuery.isError
+            : searchQuery.isError);
     const isResultsPlaceholderData = isImageResultsMode
         ? imageSearch.sessionQuery.isPlaceholderData
         : searchQuery.isPlaceholderData;
@@ -122,42 +145,31 @@ export function ProductSearchPage() {
             filters.inStock,
     );
 
-    // Nhận ảnh tạm từ header sau khi đã vào scope sản phẩm; chọn từ dropdown đồng thời là thao tác tìm rõ ràng.
+    // Chỉ gửi POST khi URL đích đã được áp dụng, kể cả khi trang catalog đã mount.
+    // Ô tìm kiếm có thể chuyển cả ảnh gốc lẫn vùng đã cắt. Giữ ảnh gốc để chỉnh lại, ưu tiên gửi vùng đã xác nhận.
+    // WeakSet ngăn effect phát lại cùng yêu cầu và tránh giữ File đã xóa trong ref của trang.
     useEffect(() => {
         if (
-            !pendingImage ||
-            searchScope !== 'products' ||
-            consumedImageRef.current === pendingImage
+            !pendingSearch ||
+            currentProductHref !== pendingSearch.href ||
+            consumedSearchesRef.current.has(pendingSearch)
         ) {
             return;
         }
 
-        consumedImageRef.current = pendingImage;
-        clearPendingImage();
-        if (selectImage(pendingImage)) {
-            startImageSearch(pendingImage);
+        consumedSearchesRef.current.add(pendingSearch);
+        clearPendingSearch();
+        const { file, crop } = pendingSearch;
+        if (!file || selectImage(file, crop)) {
+            startImageSearch(crop?.file ?? file);
         }
     }, [
-        clearPendingImage,
-        pendingImage,
+        clearPendingSearch,
+        currentProductHref,
+        pendingSearch,
         selectImage,
-        searchScope,
         startImageSearch,
     ]);
-
-    // Đưa URL về relevance/page đầu trước khi upload để POST và session GET dùng cùng filter đang hiển thị.
-    useEffect(() => {
-        if (
-            !pendingRelevanceImageRef.current ||
-            filters.sort !== 'relevance' ||
-            filters.page !== 1
-        ) {
-            return;
-        }
-
-        pendingRelevanceImageRef.current = false;
-        startImageSearch();
-    }, [filters.page, filters.sort, startImageSearch]);
 
     // Chỉ sửa URL khi dữ liệu thuộc đúng trang hiện tại; placeholder cũ không được kéo trang mới về sai số trang.
     useEffect(() => {
@@ -181,60 +193,89 @@ export function ProductSearchPage() {
         }
     }, [catalog, filters, router, searchScope, isResultsPlaceholderData]);
 
-    // Khi sort/filter đổi thì đưa về trang đầu để không giữ offset cũ của bộ kết quả khác.
+    // Đổi bộ lọc về trang đầu và hủy yêu cầu chưa gửi nếu thao tác mới thay đích của nó.
     function updateFilters(patch: Partial<ProductSearchFilters>): void {
         const nextPatch =
             patch.page === undefined ? { ...patch, page: 1 } : patch;
-        router.push(buildProductSearchHref(filters, nextPatch), {
-            scroll: false,
-        });
+        const href = buildProductSearchHref(filters, nextPatch);
+        if (pendingSearch && pendingSearch.href !== href) clearPendingSearch();
+        router.push(href, { scroll: false });
     }
 
     // Dùng query đang nhập khi đổi phạm vi và xóa session ảnh để token ảnh không lọt sang luồng tìm shop.
     function changeSearchScope(value: string, query: string): void {
         if (value !== 'products' && value !== 'shops') return;
         setPriceError(null);
-        imageSearch.clearImage();
+        clearCurrentImageSearch();
         router.push(buildSearchScopeHref(query, value));
     }
 
-    // Ảnh mới bắt đầu ở relevance để rank vector tương tự đứng trước; mô tả và các filter catalog vẫn được giữ.
-    function handleImageSearchStart(query: string): void {
+    // Đưa ảnh gốc và vùng đã khoanh vào cùng yêu cầu, xếp theo độ liên quan từ trang đầu.
+    function handleImageSearchStart(
+        query: string,
+        file: File,
+        crop?: ImageSearchCrop,
+    ): void {
         setPriceError(null);
-        if (
-            searchScope === 'products' &&
-            query === filters.query &&
-            filters.page === 1 &&
-            filters.sort === 'relevance'
-        ) {
-            return;
-        }
-
-        router.push(
-            buildProductSearchHref(
-                { ...filters, query: query.trim() },
-                { page: 1, sort: 'relevance' },
-            ),
-            { scroll: false },
+        const href = buildProductSearchHref(
+            { ...filters, query: query.trim() },
+            { page: 1, sort: 'relevance' },
         );
+        queueImageSearch({ href, file, crop });
+        if (currentProductHref !== href) router.push(href, { scroll: false });
     }
 
-    // Nút tìm trong panel chờ URL xác nhận relevance/page đầu để cả kết quả POST lẫn các lần GET khớp nhau.
-    function handleStartImageSearch(): void {
-        if (filters.sort === 'relevance' && filters.page === 1) {
-            startImageSearch();
+    // Bật trạng thái chờ trước khi đổi URL và gửi ảnh sau khi URL đích đã được áp dụng.
+    // Tại URL đúng, gửi ngay ảnh hoặc vùng cắt. Lượt chọn toàn ảnh truyền ảnh gốc vì state crop cập nhật sau lần render.
+    function handleStartImageSearch(imageOverride?: File): void {
+        if (pendingSearch) return;
+        const href = buildProductSearchHref(filters, {
+            page: 1,
+            sort: 'relevance',
+        });
+        if (currentProductHref === href) {
+            startImageSearch(imageOverride);
             return;
         }
-        if (pendingRelevanceImageRef.current) return;
 
-        pendingRelevanceImageRef.current = true;
-        router.replace(
-            buildProductSearchHref(filters, {
-                page: 1,
-                sort: 'relevance',
-            }),
-            { scroll: false },
-        );
+        queueImageSearch({ href });
+        router.replace(href, { scroll: false });
+    }
+
+    // Bỏ crop và tìm lại bằng ảnh gốc khi khách chủ động bấm. Giữ mô tả chữ và bộ lọc đang áp dụng.
+    function searchWithOriginalImage(): void {
+        const original = imageSearch.selectedImage;
+        const previewUrl = imageSearch.previewUrl;
+        if (
+            isImageSearchLoading ||
+            !original ||
+            !previewUrl ||
+            !imageSearch.hasImageCrop
+        )
+            return;
+        if (imageSearch.cropImage(null, previewUrl))
+            handleStartImageSearch(original);
+    }
+
+    // Chỉ hủy lượt chờ khi ảnh mới hợp lệ; ảnh lỗi vẫn giữ lựa chọn hợp lệ trước đó.
+    function selectCurrentImage(file: File): void {
+        if (selectImage(file) && pendingSearch) clearPendingSearch();
+    }
+
+    // Đổi vùng cắt đã xác nhận sẽ cần khách bấm tìm lại, dù URL cũ đang chuyển.
+    function cropCurrentImage(
+        crop: ImageSearchCrop | null,
+        sourcePreviewUrl: string,
+    ): boolean {
+        const applied = imageSearch.cropImage(crop, sourcePreviewUrl);
+        if (applied && pendingSearch) clearPendingSearch();
+        return applied;
+    }
+
+    // Hủy cả yêu cầu chờ điều hướng lẫn upload hoặc phiên đã bắt đầu khi xóa ảnh.
+    function clearCurrentImageSearch(): void {
+        clearPendingSearch();
+        imageSearch.clearImage();
     }
 
     // Áp dụng khoảng giá sau khi kiểm tra thứ tự; lỗi hiển thị ngay dưới form thay vì gọi API sai range.
@@ -291,6 +332,7 @@ export function ProductSearchPage() {
         searchScope === 'products' &&
         searchQuery.isPending &&
         !catalog &&
+        !isImageSearchLoading &&
         !imageSearch.selectedImage &&
         !imageSearch.searchId
     ) {
@@ -341,24 +383,38 @@ export function ProductSearchPage() {
                         <ImageSearchPanel
                             selectedImage={imageSearch.selectedImage}
                             previewUrl={imageSearch.previewUrl}
-                            isSearching={imageSearch.isSearching}
+                            cropPreviewUrl={imageSearch.cropPreviewUrl}
+                            isSearching={isImageSearchLoading}
                             hasActiveSearch={imageSearch.isImageSessionActive}
                             hasImageCrop={imageSearch.hasImageCrop}
+                            cropRegion={imageSearch.imageCropRegion}
                             isCropDialogOpen={
                                 cropDialogPreviewUrl !== null &&
                                 cropDialogPreviewUrl === imageSearch.previewUrl
                             }
-                            errorMessage={imageSearch.errorMessage}
-                            retryLabel={imageSearch.retryLabel}
+                            errorMessage={
+                                isImageSearchLoading
+                                    ? imageSearch.validationError
+                                    : imageSearch.errorMessage
+                            }
+                            retryLabel={
+                                isImageSearchLoading
+                                    ? null
+                                    : imageSearch.retryLabel
+                            }
                             fallbackMode={imageSearch.fallbackMode}
                             mode={imageSearch.mode}
-                            onSelectImage={imageSearch.selectImage}
-                            onCropImage={imageSearch.cropImage}
+                            onSelectImage={selectCurrentImage}
+                            onCropImage={cropCurrentImage}
                             onCropDialogOpenChange={setImageCropDialogOpen}
                             onStartSearch={handleStartImageSearch}
-                            onClearImage={imageSearch.clearImage}
+                            onSearchWithOriginalImage={searchWithOriginalImage}
+                            onClearImage={clearCurrentImageSearch}
                             onRetry={imageSearch.retryImageSearch}
                         />
+                        {isImageSearchLoading ? (
+                            <ImageSearchLoadingStatus />
+                        ) : null}
                         <div className="mt-7 overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-sm">
                             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-neutral-100 bg-neutral-50 px-4 py-3">
                                 <div className="flex items-center gap-3">
@@ -556,28 +612,33 @@ export function ProductSearchPage() {
                             ) : null}
                         </div>
 
-                        <div className="mt-3 flex min-h-6 items-center">
-                            <p
-                                className="text-sm text-neutral-600"
-                                aria-live="polite"
-                            >
-                                {catalog
-                                    ? `${catalog.total.toLocaleString('vi-VN')} sản phẩm`
-                                    : isImageSearchBlocked
-                                      ? 'Chưa có kết quả ảnh'
-                                      : 'Đang tải sản phẩm'}
-                                {isResultsFetching && catalog
-                                    ? ' · Đang cập nhật'
-                                    : ''}
-                                {isImageSearchError && filters.query
-                                    ? ' · Kết quả theo mô tả chữ'
-                                    : ''}
-                            </p>
-                        </div>
+                        {isImageSearchLoading ? (
+                            <ImageSearchResultsSkeleton />
+                        ) : (
+                            <div className="mt-3 flex min-h-6 items-center">
+                                <p
+                                    className="text-sm text-neutral-600"
+                                    aria-live="polite"
+                                >
+                                    {catalog
+                                        ? `${catalog.total.toLocaleString('vi-VN')} sản phẩm`
+                                        : isImageSearchBlocked
+                                          ? 'Chưa có kết quả ảnh'
+                                          : 'Đang tải sản phẩm'}
+                                    {isResultsFetching && catalog
+                                        ? ' · Đang cập nhật'
+                                        : ''}
+                                    {isImageSearchError && filters.query
+                                        ? ' · Kết quả theo mô tả chữ'
+                                        : ''}
+                                </p>
+                            </div>
+                        )}
 
                         <div
                             className="relative mt-5"
                             aria-busy={isResultsFetching}
+                            hidden={isImageSearchLoading}
                         >
                             {isImageSearchBlocked ? (
                                 <div
@@ -613,7 +674,8 @@ export function ProductSearchPage() {
                                 </div>
                             ) : null}
 
-                            {!isImageSearchBlocked &&
+                            {!isImageSearchLoading &&
+                            !isImageSearchBlocked &&
                             !isImageResultsMode &&
                             !isResultsError &&
                             !catalog &&

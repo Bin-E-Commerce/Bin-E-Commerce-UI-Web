@@ -3,6 +3,7 @@ import type {
     ProductImageSearchMode,
     ProductImageSearchParams,
 } from '@/services/product';
+import type { RefObject } from 'react';
 
 export interface ImageSearchMutationVariables {
     file: File;
@@ -14,18 +15,24 @@ export interface ImageSearchMutationVariables {
 export interface ImageSearchPanelProps {
     selectedImage: File | null;
     previewUrl: string | null;
+    cropPreviewUrl?: string | null;
     isSearching: boolean;
     hasActiveSearch: boolean;
     hasImageCrop: boolean;
+    cropRegion?: ImageSearchRegion;
     isCropDialogOpen: boolean;
     errorMessage: string | null;
     retryLabel: string | null;
     fallbackMode: boolean;
     mode: ProductImageSearchMode | null;
     onSelectImage: (file: File) => void;
-    onCropImage: (file: File | null, sourcePreviewUrl: string) => boolean;
+    onCropImage: (
+        crop: ImageSearchCrop | null,
+        sourcePreviewUrl: string,
+    ) => boolean;
     onCropDialogOpenChange: (open: boolean) => void;
     onStartSearch: () => void;
+    onSearchWithOriginalImage?: () => void;
     onClearImage: () => void;
     onRetry: () => void;
 }
@@ -42,16 +49,51 @@ export interface ImageSearchRegion {
     height: number;
 }
 
+export interface ImageSearchCrop {
+    file: File;
+    region: ImageSearchRegion;
+}
+
+export interface ImageSearchCropDrag {
+    start: ImageSearchRegionPoint;
+    previous: ImageSearchRegion | null;
+    mode: 'draw' | 'move' | 'resize';
+}
+
+export interface ImageSearchDraft {
+    file: File;
+    previewUrl: string;
+    crop?: ImageSearchCrop & { previewUrl: string };
+}
+
+export interface SearchBoxImagePickerProps {
+    draft: ImageSearchDraft | null;
+    error: string | null;
+    onPick: () => void;
+    onCrop: () => void;
+    onClear: () => void;
+    onSearch: () => void;
+}
+
 export interface ImageSearchRegionDialogProps {
     imageName: string;
     previewUrl: string;
     hasImageCrop: boolean;
+    initialRegion?: ImageSearchRegion;
+    returnFocus?: RefObject<HTMLInputElement | null>;
     onCropImage: ImageSearchPanelProps['onCropImage'];
     onClose: () => void;
 }
 
+// File từ ô tìm kiếm đi kèm đích; bảng kết quả dùng ảnh hoặc vùng cắt đang giữ sẵn.
+export interface PendingImageSearch {
+    href: string;
+    file?: File;
+    crop?: ImageSearchCrop;
+}
+
 export interface ImageSearchIntentContextValue {
-    pendingImage: File | null;
-    queueImageSearch: (file: File) => void;
-    clearPendingImage: () => void;
+    pendingSearch: PendingImageSearch | null;
+    queueImageSearch: (search: PendingImageSearch) => void;
+    clearPendingSearch: () => void;
 }

@@ -1,0 +1,23 @@
+/* Quét trong khung biểu tượng. Vị trí đứng yên được dùng khi thiết bị giảm chuyển động. */
+.scanLine {
+    box-shadow: 0 0 8px rgb(64 64 64 / 50%);
+    translate: 0 23px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .scanLine {
+        animation: scan 1.65s ease-in-out infinite alternate;
+    }
+}
+
+@keyframes scan {
+    from {
+        translate: 0 0;
+        opacity: 0.45;
+    }
+
+    to {
+        translate: 0 46px;
+        opacity: 1;
+    }
+}

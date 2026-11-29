@@ -8,7 +8,10 @@ import { Crop, LoaderCircle, ScanSearch, Trash2, ZoomIn } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
-import type { ImageSearchPanelProps } from '../../types/image-search.types';
+import type {
+    ImageSearchCrop,
+    ImageSearchPanelProps,
+} from '../../types/image-search.types';
 import { isScreenshotFileName } from '../../utils/image-search';
 import { ImageSearchRegionDialog } from './ImageSearchRegionDialog';
 
@@ -16,13 +19,15 @@ import { ImageSearchRegionDialog } from './ImageSearchRegionDialog';
 const IMAGE_ACCEPT = 'image/jpeg,image/png,image/webp';
 
 // Trình bày ảnh gốc, gợi ý khoanh và mở dialog theo trạng thái của trang.
-// Chỉ hook gửi file upload sau thao tác tìm; gợi ý không thay đổi ảnh đang dùng.
+// Chỉ hook gửi file sau thao tác tìm; trong lúc chờ, nút ảnh bị khóa và nhãn kết quả cũ được ẩn.
 export function ImageSearchPanel({
     selectedImage,
     previewUrl,
+    cropPreviewUrl,
     isSearching,
     hasActiveSearch,
     hasImageCrop,
+    cropRegion,
     isCropDialogOpen,
     errorMessage,
     retryLabel,
@@ -32,6 +37,7 @@ export function ImageSearchPanel({
     onCropImage,
     onCropDialogOpenChange,
     onStartSearch,
+    onSearchWithOriginalImage,
     onClearImage,
     onRetry,
 }: ImageSearchPanelProps) {
@@ -62,11 +68,11 @@ export function ImageSearchPanel({
     // Sau khi lưu crop, đưa focus tới nút tìm để khách thấy bước tiếp theo từ lưới rỗng.
     // Chờ trang đóng dialog và bỏ khóa của phiên ảnh cũ trước khi chuyển focus.
     function applyImageCrop(
-        file: File | null,
+        crop: ImageSearchCrop | null,
         sourcePreviewUrl: string,
     ): boolean {
-        const applied = onCropImage(file, sourcePreviewUrl);
-        if (applied && file) {
+        const applied = onCropImage(crop, sourcePreviewUrl);
+        if (applied && crop) {
             window.requestAnimationFrame(() =>
                 searchButtonRef.current?.focus(),
             );
@@ -160,8 +166,12 @@ export function ImageSearchPanel({
                                 onClick={openImagePreview}
                             >
                                 <Image
-                                    src={previewUrl}
-                                    alt="Ảnh bạn chọn để tìm sản phẩm tương tự"
+                                    src={cropPreviewUrl ?? previewUrl}
+                                    alt={
+                                        cropPreviewUrl
+                                            ? 'Vùng ảnh sẽ dùng để tìm'
+                                            : 'Ảnh bạn chọn để tìm sản phẩm tương tự'
+                                    }
                                     fill
                                     unoptimized
                                     sizes="88px"
@@ -272,7 +282,7 @@ export function ImageSearchPanel({
                             {isSearching ? (
                                 <LoaderCircle
                                     aria-hidden="true"
-                                    className="size-3.5 animate-spin"
+                                    className="size-3.5 animate-spin motion-reduce:animate-none"
                                 />
                             ) : (
                                 <ScanSearch
@@ -309,21 +319,19 @@ export function ImageSearchPanel({
                         : 'Ảnh chỉ được gửi khi bạn bấm tìm.'}
                 </p>
 
-                {isSearching ? (
-                    <p
-                        role="status"
-                        aria-live="polite"
-                        className="flex items-center gap-1.5 text-xs font-medium text-neutral-700"
+                {hasImageCrop && !isSearching && onSearchWithOriginalImage ? (
+                    <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="self-start sm:mr-auto"
+                        onClick={onSearchWithOriginalImage}
                     >
-                        <LoaderCircle
-                            aria-hidden="true"
-                            className="size-3.5 animate-spin"
-                        />
-                        Đang tìm sản phẩm tương tự…
-                    </p>
+                        Tìm bằng toàn ảnh
+                    </Button>
                 ) : null}
 
-                {mode && mode !== 'TEXT_FALLBACK' ? (
+                {!isSearching && mode && mode !== 'TEXT_FALLBACK' ? (
                     <p className="text-xs text-neutral-500" role="status">
                         {mode === 'IMAGE_AND_TEXT'
                             ? 'Kết quả kết hợp ảnh và mô tả chữ.'
@@ -331,7 +339,7 @@ export function ImageSearchPanel({
                     </p>
                 ) : null}
 
-                {fallbackMode ? (
+                {!isSearching && fallbackMode ? (
                     <div
                         role="status"
                         className="rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-700 sm:max-w-lg"
@@ -371,6 +379,7 @@ export function ImageSearchPanel({
                         imageName={selectedImage.name}
                         previewUrl={previewUrl}
                         hasImageCrop={hasImageCrop}
+                        initialRegion={cropRegion}
                         onCropImage={applyImageCrop}
                         onClose={closeImagePreview}
                     />
