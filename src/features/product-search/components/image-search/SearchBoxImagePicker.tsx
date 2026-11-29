@@ -9,6 +9,7 @@ import type { SearchBoxImagePickerProps } from '../../types/image-search.types';
 
 // Gom preview và thao tác khoanh vùng để khách biết ảnh nào sẽ dùng.
 // Hàng nút xếp theo chiều rộng popup thực tế vì ô tìm kiếm đổi cỡ khi focus.
+// Ảnh minh họa WebP nhỏ được tải nguyên bản để giữ chi tiết khi cắt vào ô vuông.
 export function SearchBoxImagePicker({
     draft,
     error,
@@ -46,8 +47,8 @@ export function SearchBoxImagePicker({
                             alt=""
                             width={480}
                             height={320}
-                            sizes="60px"
-                            className="size-full object-cover"
+                            unoptimized
+                            className="size-full object-cover object-left"
                         />
                     )}
                 </div>
