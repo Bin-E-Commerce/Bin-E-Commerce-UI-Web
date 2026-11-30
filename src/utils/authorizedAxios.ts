@@ -1,9 +1,14 @@
 // File này sở hữu transport có xác thực cho Axios và Fetch trong trình duyệt.
 // Nó đồng bộ access token với Redux, refresh một lần khi gặp 401 và giữ nguyên
 // quy tắc không retry request guest hoặc request mang token của phiên cũ.
-import axios, { AxiosError } from 'axios';
+import axios, { AxiosError, CanceledError } from 'axios';
 import type { InternalAxiosRequestConfig } from 'axios';
 import type { AppStore } from '@/store';
+import type {
+    AuthorizedRequestScope,
+    AuthSessionSnapshot,
+    PendingAuthRefresh,
+} from '@/services/auth/types/authorized-request-scope.types';
 import {
     API_BASE_URL,
     API_REQUEST_HEADERS,
@@ -18,12 +23,71 @@ import {
 // Mở rộng interface InternalAxiosRequestConfig để thêm thuộc tính _retry,
 interface CustomAxiosRequestConfig extends InternalAxiosRequestConfig {
     _retry?: boolean; // Dùng để đánh dấu rằng request đã được thử lại sau khi refresh token, tránh việc lặp vô hạn nếu refresh token cũng bị lỗi hoặc không hợp lệ
+    authScope?: AuthorizedRequestScope;
 }
 
 // Biến toàn cục để lưu trữ reference đến Redux store,
 // cho phép chúng ta truy cập state và dispatch actions từ interceptor của axios
 let appStore: AppStore | null = null;
 
+// Chụp danh tính và token trước I/O để nhận diện cả đổi tài khoản, logout và đổi token trong cùng tab.
+function captureAuthSession(): AuthSessionSnapshot {
+    const auth = appStore?.getState().auth;
+    return {
+        store: appStore,
+        userId: auth?.user?.id ?? null,
+        sessionId: auth?.sessionId ?? null,
+        accessToken: auth?.accessToken ?? null,
+        initialized: auth?.initialized ?? false,
+    };
+}
+
+// So các giá trị xác thực thay vì cả object user để cập nhật hồ sơ không làm hủy refresh hợp lệ.
+function isSameAuthSession(
+    expected: AuthSessionSnapshot,
+    current = captureAuthSession(),
+): boolean {
+    return (
+        expected.store === current.store &&
+        expected.initialized === current.initialized &&
+        expected.userId === current.userId &&
+        expected.sessionId === current.sessionId &&
+        expected.accessToken === current.accessToken
+    );
+}
+
+// Refresh hợp lệ có thể xoay session ID. Token trả về chỉ được dùng lại khi còn là token hiện tại của store.
+function isRefreshedTokenCurrent(
+    session: AuthSessionSnapshot,
+    accessToken: string,
+): boolean {
+    return (
+        session.store === appStore &&
+        (!session.store ||
+            session.store.getState().auth.accessToken === accessToken)
+    );
+}
+
+// Với request có scope tường minh, hủy khi token thuộc người hoặc phiên đã thay đổi.
+// Kiểm tra cả trước gửi và sau phản hồi để retry không chạy dưới danh tính khác.
+function assertCurrentRequestScope(
+    config: CustomAxiosRequestConfig | undefined,
+): void {
+    const scope = config?.authScope;
+    if (!scope) return;
+
+    const auth = appStore?.getState().auth;
+    if (
+        !auth?.initialized ||
+        !auth.accessToken ||
+        auth.user?.id !== scope.userId ||
+        auth.sessionId !== scope.sessionId
+    ) {
+        throw new CanceledError();
+    }
+}
+
+// Gắn store của provider đang chạy để interceptor và giao diện dùng cùng phiên.
 export const setAppStore = (store: AppStore) => {
     appStore = store;
 };
@@ -40,35 +104,53 @@ const authorizedAxios = axios.create({
     },
 });
 
-let refreshTokenPromise: Promise<string | null> | null = null;
+let pendingRefresh: PendingAuthRefresh | null = null;
 let accessProfileSyncPromise: Promise<void> | null = null;
 
-// Dùng chung một lần refresh trong tab; auth API sẽ khóa thêm giữa các tab cùng origin.
-// Token mới được cập nhật vào Redux trước khi trả về để request retry và React cùng thấy một phiên.
+// Các request cùng phiên chia sẻ refresh. Phiên mới đợi vòng xoay cookie cũ kết thúc rồi tự refresh nếu còn cần.
+// Xác nhận phiên lúc gửi và lúc nhận kết quả để refresh cũ không ghi đè Redux của người vừa đăng nhập.
+// Session ID mới vẫn hợp lệ khi Auth Service xoay token cho đúng người dùng.
 export function refreshAccessToken(): Promise<string | null> {
-    if (!refreshTokenPromise) {
-        refreshTokenPromise = import('@/services/auth')
-            .then(({ authService }) => authService.refresh())
-            .then((response) => {
-                const accessToken = response?.data?.accessToken;
-                if (!accessToken) return null;
-
-                appStore?.dispatch(
-                    setAuth({
-                        accessToken,
-                        sessionId: response.data.sessionId,
-                        user: response.data.user,
-                    }),
-                );
-                return accessToken;
-            })
-            .catch(() => null)
-            .finally(() => {
-                refreshTokenPromise = null;
-            });
+    const session = captureAuthSession();
+    if (pendingRefresh) {
+        if (isSameAuthSession(pendingRefresh.session, session)) {
+            return pendingRefresh.promise;
+        }
+        // Auth API gộp refresh đang chạy trong tab. Đợi xong để request phiên mới không dùng nhầm kết quả cũ.
+        return pendingRefresh.promise.then(() =>
+            isSameAuthSession(session) ? refreshAccessToken() : null,
+        );
     }
 
-    return refreshTokenPromise;
+    const promise = import('@/services/auth')
+        .then(({ authService }) =>
+            isSameAuthSession(session) ? authService.refresh() : null,
+        )
+        .then((response) => {
+            const data = response?.data;
+            // Cookie ở tab khác có thể đã đổi. Response phải thuộc người đã bắt đầu refresh nếu danh tính đã có.
+            if (
+                !data?.accessToken ||
+                !isSameAuthSession(session) ||
+                (session.userId !== null && data.user.id !== session.userId)
+            ) {
+                return null;
+            }
+            session.store?.dispatch(
+                setAuth({
+                    accessToken: data.accessToken,
+                    sessionId: data.sessionId,
+                    user: data.user,
+                }),
+            );
+            return data.accessToken;
+        })
+        .catch(() => null)
+        .finally(() => {
+            pendingRefresh = null;
+        });
+    pendingRefresh = { session, promise };
+    return promise;
 }
 
 // Gọi Fetch bằng token đang mới nhất; nếu gặp 401, thử token vừa được request khác cập nhật hoặc refresh cookie đúng một lần.
@@ -94,8 +176,8 @@ export async function authorizedFetch(
         });
     };
 
-    const accessToken =
-        appStore?.getState().auth.accessToken ?? fallbackAccessToken;
+    const requestSession = captureAuthSession();
+    const accessToken = requestSession.accessToken ?? fallbackAccessToken;
     if (!accessToken) {
         return fetch(input, {
             ...init,
@@ -107,18 +189,28 @@ export async function authorizedFetch(
     if (response.status !== 401 || init.signal?.aborted) return response;
 
     // Nếu một request khác đã refresh xong, retry token mới luôn thay vì rotate refresh cookie thêm lần nữa.
-    const latestAccessToken = appStore?.getState().auth.accessToken;
+    const session = captureAuthSession();
+    if (
+        session.store !== requestSession.store ||
+        session.userId !== requestSession.userId
+    )
+        return response;
+    const latestAccessToken = session.accessToken;
     if (latestAccessToken && latestAccessToken !== accessToken) {
         return send(latestAccessToken);
     }
 
     const refreshedAccessToken = await refreshAccessToken();
+    if (init.signal?.aborted) return response;
     if (!refreshedAccessToken) {
-        appStore?.dispatch(clearAuth());
+        // Chỉ đăng xuất phiên đã bị từ chối nếu nó vẫn là phiên đang mở.
+        if (isSameAuthSession(session)) session.store?.dispatch(clearAuth());
         return response;
     }
 
-    return send(refreshedAccessToken);
+    return isRefreshedTokenCurrent(session, refreshedAccessToken)
+        ? send(refreshedAccessToken)
+        : response;
 }
 
 // Đồng bộ accessProfile tối đa một lần khi nhiều request cùng nhận 403.
@@ -140,6 +232,7 @@ function synchronizeAccessProfileAfterForbidden(): void {
 // nếu token tồn tại trong Redux store
 authorizedAxios.interceptors.request.use(
     (config) => {
+        assertCurrentRequestScope(config);
         const token = appStore?.getState().auth.accessToken;
         if (token) {
             config.headers.Authorization = `Bearer ${token}`;
@@ -162,12 +255,18 @@ authorizedAxios.interceptors.request.use(
 authorizedAxios.interceptors.response.use(
     (response) => {
         completeAxiosRequest(response.config);
+        assertCurrentRequestScope(response.config);
         return response;
     },
     async (error: AxiosError) => {
         completeAxiosRequest(error.config, error);
         // Kiểm tra nếu lỗi là 401 Unauthorized và request chưa được thử lại trước đó
         const originalRequest = error.config as CustomAxiosRequestConfig;
+        assertCurrentRequestScope(originalRequest);
+        // Forecast đã rời phạm vi đang tải thì không kích hoạt refresh từ một phản hồi 401 đến muộn.
+        if (originalRequest?.authScope && originalRequest.signal?.aborted) {
+            return Promise.reject(error);
+        }
 
         // Chỉ xử lý request 401 có token; request guest hoặc request thuộc phiên cũ không được phép xóa phiên hiện tại.
         if (error.response?.status === 401 && originalRequest) {
@@ -209,11 +308,18 @@ authorizedAxios.interceptors.response.use(
                 return authorizedAxios(originalRequest);
             }
 
+            const session = captureAuthSession();
             const refreshedAccessToken = await refreshAccessToken();
+            assertCurrentRequestScope(originalRequest);
+            // Có thể đổi phiên hoặc hủy request trong lúc đợi. Kiểm tra lại trước mọi tác động lên Redux hoặc mạng.
+            if (originalRequest.signal?.aborted) throw new CanceledError();
             if (!refreshedAccessToken) {
-                appStore?.dispatch(clearAuth());
+                if (isSameAuthSession(session))
+                    session.store?.dispatch(clearAuth());
                 return Promise.reject(error);
             }
+            if (!isRefreshedTokenCurrent(session, refreshedAccessToken))
+                throw new CanceledError();
 
             originalRequest.headers.Authorization = `Bearer ${refreshedAccessToken}`;
             return authorizedAxios(originalRequest);

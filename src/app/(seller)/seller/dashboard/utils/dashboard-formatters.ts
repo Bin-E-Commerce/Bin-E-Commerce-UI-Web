@@ -1,11 +1,21 @@
 // Formatter thuần cho dashboard, giữ format tiền/ngày nhất quán giữa các card.
 
-export function formatDashboardMoney(value: number): string {
-    return new Intl.NumberFormat('vi-VN', {
-        style: 'currency',
-        currency: 'VND',
-        maximumFractionDigits: 0,
-    }).format(value);
+const dashboardMoney = new Intl.NumberFormat('vi-VN', {
+    style: 'currency',
+    currency: 'VND',
+    maximumFractionDigits: 0,
+});
+const dashboardDecimalMoney = new Intl.NumberFormat('vi-VN', {
+    style: 'currency',
+    currency: 'VND',
+    maximumFractionDigits: 2,
+});
+
+// KPI cũ vẫn hiển thị VND làm tròn. Forecast đưa chuỗi decimal đã kiểm tra vào Intl để giữ phần lẻ.
+export function formatDashboardMoney(value: number | string): string {
+    return typeof value === 'number'
+        ? dashboardMoney.format(value)
+        : dashboardDecimalMoney.format(value as `${number}`);
 }
 
 export function formatDashboardNumber(value: number): string {

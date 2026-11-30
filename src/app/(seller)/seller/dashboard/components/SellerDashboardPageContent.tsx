@@ -2,6 +2,7 @@
 
 'use client';
 
+import axios from 'axios';
 import { SellerDashboardActionQueue } from './SellerDashboardActionQueue';
 import { SellerDashboardError } from './SellerDashboardError';
 import { SellerDashboardEmptyState } from './SellerDashboardEmptyState';
@@ -12,12 +13,18 @@ import { SellerDashboardLatestOrders } from './SellerDashboardLatestOrders';
 import { SellerDashboardLoading } from './SellerDashboardLoading';
 import { SellerDashboardRevenueChart } from './SellerDashboardRevenueChart';
 import { SellerDashboardTopProducts } from './SellerDashboardTopProducts';
+import { SellerRevenueForecastCard } from './forecast/SellerRevenueForecastCard';
 import { useSellerDashboard } from '../hooks/use-seller-dashboard';
+import { useSellerRevenueForecast } from '../hooks/use-seller-revenue-forecast';
 import type { SellerDashboardErrorState } from '../types/seller-dashboard-error.types';
 
-// Điều phối trạng thái tải, lỗi, rỗng và các vùng dashboard từ một snapshot duy nhất.
-// Trạng thái rỗng chỉ được dùng khi shop thật sự chưa có dữ liệu, không được che các queue cần xử lý.
+// Overview sở hữu bộ lọc và các KPI, còn Forecast đọc song song theo phiên và ngày Việt Nam.
+// Xử lý lỗi và trạng thái hạn chế của overview trước khi lấy quyền tạo từ snapshot hiện tại.
+// Web chỉ hiển thị nút theo cờ demo và trạng thái shop, Seller xác thực lại khi nhận POST.
 export function SellerDashboardPageContent() {
+    const forecastEnabled =
+        process.env.NEXT_PUBLIC_SELLER_FORECAST_ENABLED !== 'false';
+    const forecast = useSellerRevenueForecast(forecastEnabled);
     const {
         range,
         changeRange,
@@ -38,11 +45,15 @@ export function SellerDashboardPageContent() {
         return <SellerDashboardLoading />;
     }
 
-    // 403 phải được xử lý cả khi cache còn snapshot cũ; không để dữ liệu stale che trạng thái shop hiện tại.
-    if (
-        dashboardQuery.isError &&
-        (!dashboardQuery.data || isDashboardForbidden)
-    ) {
+    const overviewStatus = axios.isAxiosError(dashboardQuery.error)
+        ? dashboardQuery.error.response?.status
+        : undefined;
+    // Khi overview từ chối truy cập, dữ liệu từ cache cũ không còn đủ để hiển thị dashboard.
+    const overviewRejected =
+        overviewStatus === 401 ||
+        overviewStatus === 403 ||
+        overviewStatus === 404;
+    if (dashboardQuery.isError && (!dashboardQuery.data || overviewRejected)) {
         // Phân biệt 403 do trạng thái shop với lỗi dịch vụ; ví là nguồn xác nhận có khóa công nợ hay không.
         let errorState: SellerDashboardErrorState = 'service-unavailable';
         if (isDashboardForbidden) {
@@ -57,20 +68,50 @@ export function SellerDashboardPageContent() {
             }
         }
 
-        return (
+        // Lỗi upstream vẫn cho đọc bản dự báo do API Forecast xác nhận theo phiên hiện tại.
+        const overviewError = (
             <SellerDashboardError
                 state={errorState}
                 debtBalance={walletQuery.data?.debt?.debtBalance}
                 onRetry={refreshDashboard}
-                isRetrying={
-                    dashboardQuery.isFetching || walletQuery.isFetching
-                }
+                isRetrying={dashboardQuery.isFetching || walletQuery.isFetching}
             />
         );
+        if (
+            forecastEnabled &&
+            overviewStatus !== undefined &&
+            overviewStatus >= 500 &&
+            !forecast.hasReadError &&
+            forecast.snapshot?.status === 'ready'
+        ) {
+            return (
+                <div className="space-y-4">
+                    {overviewError}
+                    <SellerRevenueForecastCard
+                        forecast={forecast}
+                        canGenerate={false}
+                    />
+                </div>
+            );
+        }
+        return overviewError;
     }
 
     const snapshot = dashboardQuery.data;
     if (!snapshot) return <SellerDashboardLoading />;
+    // Overview trả trạng thái chữ thường theo hợp đồng ShopStatus của Seller Service.
+    const canGenerateForecast =
+        !dashboardQuery.isError &&
+        !dashboardQuery.isPlaceholderData &&
+        process.env.NEXT_PUBLIC_SELLER_FORECAST_MANUAL_ENABLED === 'true' &&
+        snapshot.shop.status === 'active' &&
+        !snapshot.shop.financeLocked;
+    const forecastCard = forecastEnabled && (
+        <SellerRevenueForecastCard
+            forecast={forecast}
+            canGenerate={canGenerateForecast}
+        />
+    );
     const financeLockBanner = snapshot.shop.financeLocked ? (
         <SellerDashboardFinanceLockBanner
             debtBalance={walletQuery.data?.debt?.debtBalance}
@@ -96,6 +137,7 @@ export function SellerDashboardPageContent() {
                     isRefreshing={dashboardQuery.isFetching}
                 />
                 <SellerDashboardEmptyState />
+                {forecastCard}
             </div>
         );
     }
@@ -117,6 +159,8 @@ export function SellerDashboardPageContent() {
                 <SellerDashboardRevenueChart snapshot={snapshot} />
                 <SellerDashboardActionQueue snapshot={snapshot} />
             </section>
+
+            {forecastCard}
 
             <section className="grid gap-3 xl:grid-cols-2">
                 <SellerDashboardLatestOrders snapshot={snapshot} />

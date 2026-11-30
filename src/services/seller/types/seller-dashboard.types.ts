@@ -1,5 +1,7 @@
 // Contract read-only của Seller Dashboard; UI không tự suy luận dữ liệu nghiệp vụ từ order/product riêng lẻ.
 
+import type { ShopStatus } from './shop-profile.types';
+
 export type SellerDashboardRange = '7d' | '30d' | '90d';
 
 export interface SellerDashboardSnapshot {
@@ -8,7 +10,7 @@ export interface SellerDashboardSnapshot {
     shop: {
         id: string;
         name: string;
-        status: string;
+        status: ShopStatus;
         financeLocked: boolean;
         logoUrl: string | null;
     };
