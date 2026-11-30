@@ -5,10 +5,7 @@ import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios';
 import { authService } from '@/services/auth';
 import type { AppStore, RootState } from '@/store';
 import { clearAuth, setAuth } from '@/store/slices/authSlice';
-import authorizedAxios, {
-    refreshAccessToken,
-    setAppStore,
-} from '@/utils/authorizedAxios';
+import authorizedAxios, { setAppStore } from '@/utils/authorizedAxios';
 import { getSellerRevenueForecast } from './seller-revenue-forecast.api';
 
 jest.mock('@/services/auth', () => ({ authService: { refresh: jest.fn() } }));
@@ -228,16 +225,27 @@ it('waits for a retired refresh before refreshing the new session', async () => 
         .mockResolvedValueOnce(
             refreshed('owner-b', 'rotated-b', 'token-new-b'),
         );
-    const old = refreshAccessToken();
+    authorizedAxios.defaults.adapter = async (config) => unauthorized(config);
+    const old = getSellerRevenueForecast(scope, new AbortController().signal);
+    const oldCanceled = expect(old).rejects.toMatchObject({
+        code: 'ERR_CANCELED',
+    });
     await started.promise;
     switchAccount();
-    const current = refreshAccessToken();
+    const current = getSellerRevenueForecast(
+        { userId: 'owner-b', sessionId: 'session-b' },
+        new AbortController().signal,
+    );
+    const currentCanceled = expect(current).rejects.toMatchObject({
+        code: 'ERR_CANCELED',
+    });
 
     expect(mockRefresh).toHaveBeenCalledTimes(1);
     oldResponse.resolve(refreshed('owner-a', 'rotated-a', 'token-new-a'));
 
-    await expect(old).resolves.toBeNull();
-    await expect(current).resolves.toBe('token-new-b');
+    await oldCanceled;
+    // Session ID của B được xoay, query mới sẽ đọc lại dưới khóa cache của phiên mới.
+    await currentCanceled;
     expect(mockRefresh).toHaveBeenCalledTimes(2);
     expect(mockDispatch).toHaveBeenCalledTimes(1);
     expect(auth).toMatchObject({

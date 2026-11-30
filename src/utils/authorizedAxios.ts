@@ -104,21 +104,49 @@ const authorizedAxios = axios.create({
     },
 });
 
-let pendingRefresh: PendingAuthRefresh | null = null;
+let refreshTokenPromise: Promise<string | null> | null = null;
+let pendingForecastRefresh: PendingAuthRefresh | null = null;
 let accessProfileSyncPromise: Promise<void> | null = null;
+
+// Transport hiện tại tiếp tục chia sẻ một lượt refresh cho các request thường và Fetch của Copilot.
+export function refreshAccessToken(): Promise<string | null> {
+    if (!refreshTokenPromise) {
+        refreshTokenPromise = import('@/services/auth')
+            .then(({ authService }) => authService.refresh())
+            .then((response) => {
+                const accessToken = response?.data?.accessToken;
+                if (!accessToken) return null;
+
+                appStore?.dispatch(
+                    setAuth({
+                        accessToken,
+                        sessionId: response.data.sessionId,
+                        user: response.data.user,
+                    }),
+                );
+                return accessToken;
+            })
+            .catch(() => null)
+            .finally(() => {
+                refreshTokenPromise = null;
+            });
+    }
+
+    return refreshTokenPromise;
+}
 
 // Các request cùng phiên chia sẻ refresh. Phiên mới đợi vòng xoay cookie cũ kết thúc rồi tự refresh nếu còn cần.
 // Xác nhận phiên lúc gửi và lúc nhận kết quả để refresh cũ không ghi đè Redux của người vừa đăng nhập.
 // Session ID mới vẫn hợp lệ khi Auth Service xoay token cho đúng người dùng.
-export function refreshAccessToken(): Promise<string | null> {
+function refreshForecastAccessToken(): Promise<string | null> {
     const session = captureAuthSession();
-    if (pendingRefresh) {
-        if (isSameAuthSession(pendingRefresh.session, session)) {
-            return pendingRefresh.promise;
+    if (pendingForecastRefresh) {
+        if (isSameAuthSession(pendingForecastRefresh.session, session)) {
+            return pendingForecastRefresh.promise;
         }
         // Auth API gộp refresh đang chạy trong tab. Đợi xong để request phiên mới không dùng nhầm kết quả cũ.
-        return pendingRefresh.promise.then(() =>
-            isSameAuthSession(session) ? refreshAccessToken() : null,
+        return pendingForecastRefresh.promise.then(() =>
+            isSameAuthSession(session) ? refreshForecastAccessToken() : null,
         );
     }
 
@@ -147,9 +175,9 @@ export function refreshAccessToken(): Promise<string | null> {
         })
         .catch(() => null)
         .finally(() => {
-            pendingRefresh = null;
+            pendingForecastRefresh = null;
         });
-    pendingRefresh = { session, promise };
+    pendingForecastRefresh = { session, promise };
     return promise;
 }
 
@@ -176,8 +204,8 @@ export async function authorizedFetch(
         });
     };
 
-    const requestSession = captureAuthSession();
-    const accessToken = requestSession.accessToken ?? fallbackAccessToken;
+    const accessToken =
+        appStore?.getState().auth.accessToken ?? fallbackAccessToken;
     if (!accessToken) {
         return fetch(input, {
             ...init,
@@ -189,28 +217,18 @@ export async function authorizedFetch(
     if (response.status !== 401 || init.signal?.aborted) return response;
 
     // Nếu một request khác đã refresh xong, retry token mới luôn thay vì rotate refresh cookie thêm lần nữa.
-    const session = captureAuthSession();
-    if (
-        session.store !== requestSession.store ||
-        session.userId !== requestSession.userId
-    )
-        return response;
-    const latestAccessToken = session.accessToken;
+    const latestAccessToken = appStore?.getState().auth.accessToken;
     if (latestAccessToken && latestAccessToken !== accessToken) {
         return send(latestAccessToken);
     }
 
     const refreshedAccessToken = await refreshAccessToken();
-    if (init.signal?.aborted) return response;
     if (!refreshedAccessToken) {
-        // Chỉ đăng xuất phiên đã bị từ chối nếu nó vẫn là phiên đang mở.
-        if (isSameAuthSession(session)) session.store?.dispatch(clearAuth());
+        appStore?.dispatch(clearAuth());
         return response;
     }
 
-    return isRefreshedTokenCurrent(session, refreshedAccessToken)
-        ? send(refreshedAccessToken)
-        : response;
+    return send(refreshedAccessToken);
 }
 
 // Đồng bộ accessProfile tối đa một lần khi nhiều request cùng nhận 403.
@@ -308,18 +326,28 @@ authorizedAxios.interceptors.response.use(
                 return authorizedAxios(originalRequest);
             }
 
-            const session = captureAuthSession();
+            // Chỉ Forecast gắn scope và cần giữ danh tính ổn định trong lúc chờ refresh.
+            if (originalRequest.authScope) {
+                const session = captureAuthSession();
+                const refreshedAccessToken = await refreshForecastAccessToken();
+                assertCurrentRequestScope(originalRequest);
+                if (originalRequest.signal?.aborted) throw new CanceledError();
+                if (!refreshedAccessToken) {
+                    if (isSameAuthSession(session))
+                        session.store?.dispatch(clearAuth());
+                    return Promise.reject(error);
+                }
+                if (!isRefreshedTokenCurrent(session, refreshedAccessToken))
+                    throw new CanceledError();
+                originalRequest.headers.Authorization = `Bearer ${refreshedAccessToken}`;
+                return authorizedAxios(originalRequest);
+            }
+
             const refreshedAccessToken = await refreshAccessToken();
-            assertCurrentRequestScope(originalRequest);
-            // Có thể đổi phiên hoặc hủy request trong lúc đợi. Kiểm tra lại trước mọi tác động lên Redux hoặc mạng.
-            if (originalRequest.signal?.aborted) throw new CanceledError();
             if (!refreshedAccessToken) {
-                if (isSameAuthSession(session))
-                    session.store?.dispatch(clearAuth());
+                appStore?.dispatch(clearAuth());
                 return Promise.reject(error);
             }
-            if (!isRefreshedTokenCurrent(session, refreshedAccessToken))
-                throw new CanceledError();
 
             originalRequest.headers.Authorization = `Bearer ${refreshedAccessToken}`;
             return authorizedAxios(originalRequest);
