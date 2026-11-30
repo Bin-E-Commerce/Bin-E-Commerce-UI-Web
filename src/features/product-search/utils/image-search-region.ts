@@ -1,11 +1,64 @@
 // Chuyển vùng tương đối trên preview sang ảnh PNG cục bộ cho API tìm ảnh.
-import type { ImageSearchRegion } from '../types/image-search.types';
+import type {
+    ImageSearchRegion,
+    ImageSearchRegionPoint,
+} from '../types/image-search.types';
 
 const MIN_SOURCE_EDGE = 32;
 // 1120² pixel RGBA vẫn dưới 5 MiB cùng phần đầu và bộ lọc hàng của PNG.
 const MAX_OUTPUT_EDGE = 1120;
+export const MIN_REGION_FRACTION = 0.05;
 // Chừa bối cảnh quanh sản phẩm mà vẫn giới hạn mức thay đổi sau mỗi lần nới.
 const REGION_MARGIN_FRACTION = 0.12;
+
+// Căn khung quanh điểm được chỉ và giữ nguyên kích thước, kể cả khi cần kẹp vào mép ảnh.
+export function centerImageSearchRegion(
+    point: ImageSearchRegionPoint,
+    { width, height }: Pick<ImageSearchRegion, 'width' | 'height'>,
+): ImageSearchRegion {
+    return {
+        left: Math.max(0, Math.min(1 - width, point.x - width / 2)),
+        top: Math.max(0, Math.min(1 - height, point.y - height / 2)),
+        width,
+        height,
+    };
+}
+
+// Đặt khung quanh vị trí do khách chỉ. Ảnh dài chỉ giữ một phần trục dài để tránh lấy cả hai món.
+// Khung là điểm bắt đầu có thể chỉnh; kẹp trong ảnh để giữ món ở sát mép.
+export function getImageSearchTapRegion(
+    point: ImageSearchRegionPoint,
+    aspect: number,
+): ImageSearchRegion {
+    const isWide = aspect > 1.25;
+    const isTall = aspect < 0.8;
+    const width = isWide
+        ? Math.max(MIN_REGION_FRACTION, Math.min(0.48, 0.94 / aspect))
+        : isTall
+          ? 0.94
+          : 0.62;
+    const height = isTall
+        ? Math.max(MIN_REGION_FRACTION, Math.min(0.48, 0.94 * aspect))
+        : isWide
+          ? 0.94
+          : 0.62;
+    return centerImageSearchRegion(point, { width, height });
+}
+
+// Thu quanh tâm vùng đã chọn để bỏ món kế bên mà không làm khung trượt khỏi món chính.
+export function shrinkImageSearchRegion(
+    region: ImageSearchRegion,
+): ImageSearchRegion {
+    const scale = 1 - 2 * REGION_MARGIN_FRACTION;
+    const width = Math.max(MIN_REGION_FRACTION, region.width * scale);
+    const height = Math.max(MIN_REGION_FRACTION, region.height * scale);
+    return {
+        left: region.left + (region.width - width) / 2,
+        top: region.top + (region.height - height) / 2,
+        width,
+        height,
+    };
+}
 
 // Nới đều theo kích thước vùng hiện tại và kẹp trong ảnh gốc. Hộp thoại dùng kết quả này cho cả preview và file cắt.
 export function expandImageSearchRegion(

@@ -80,7 +80,7 @@ export function SearchBoxImagePicker({
                                             Đã chọn vùng sản phẩm
                                         </>
                                     ) : (
-                                        'Đang dùng toàn ảnh'
+                                        'Ảnh nhiều món? Khoanh món bạn cần tìm.'
                                     )}
                                 </p>
                             </>

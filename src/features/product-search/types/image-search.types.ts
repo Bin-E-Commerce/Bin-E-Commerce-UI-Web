@@ -55,11 +55,21 @@ export interface ImageSearchCrop {
     region: ImageSearchRegion;
 }
 
-export interface ImageSearchCropDrag {
+// Tọa độ ảnh định vị khung; tọa độ màn hình phân biệt chạm và kéo qua mép.
+export type ImageSearchCropDrag = {
     start: ImageSearchRegionPoint;
-    previous: ImageSearchRegion | null;
-    mode: 'draw' | 'move' | 'resize';
-}
+    origin: ImageSearchRegionPoint;
+    pointerId: number;
+    didDrag: boolean;
+} & (
+    | { mode: 'draw'; previous: ImageSearchRegion | null }
+    | { mode: 'move'; previous: ImageSearchRegion }
+    | {
+          mode: 'resize';
+          previous: ImageSearchRegion;
+          corner: ImageSearchRegionPoint;
+      }
+);
 
 export interface ImageSearchDraft {
     file: File;

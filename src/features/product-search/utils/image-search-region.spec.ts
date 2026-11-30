@@ -2,6 +2,8 @@
 import {
     createImageRegionFile,
     expandImageSearchRegion,
+    getImageSearchTapRegion,
+    shrinkImageSearchRegion,
 } from './image-search-region';
 
 const region = { left: 0.25, top: 0.25, width: 0.75, height: 0.5 };
@@ -31,6 +33,60 @@ describe('expandImageSearchRegion', () => {
         expect(expanded.top).toBeCloseTo(0.1052);
         expect(expanded.left + expanded.width).toBeCloseTo(0.57);
         expect(expanded.top + expanded.height).toBe(1);
+    });
+});
+
+describe('getImageSearchTapRegion', () => {
+    // Tỷ lệ ngang và dọc giới hạn trục đặt nhiều món; chạm sát mép vẫn giữ khung trong ảnh.
+    it.each([
+        ['left item', 2, 0.25, 0.5, 0.015, 0.03, 0.47, 0.94],
+        ['right edge', 2, 0.98, 0.5, 0.53, 0.03, 0.47, 0.94],
+        ['bottom item', 0.5, 0.5, 0.75, 0.03, 0.515, 0.94, 0.47],
+        [
+            'middle of a wide row',
+            3,
+            0.5,
+            0.5,
+            0.3433333333,
+            0.03,
+            0.3133333333,
+            0.94,
+        ],
+        ['corner of a square photo', 1, 0.1, 0.95, 0, 0.38, 0.62, 0.62],
+        ['item in a panorama', 25, 0.5, 0.5, 0.475, 0.03, 0.05, 0.94],
+    ])(
+        'should frame the %s',
+        (_scenario, aspect, x, y, left, top, width, height) => {
+            // Arrange
+            const target = getImageSearchTapRegion;
+
+            // Act
+            const region = target({ x, y }, aspect);
+
+            // Assert
+            expect(region.left).toBeCloseTo(left);
+            expect(region.top).toBeCloseTo(top);
+            expect(region.width).toBeCloseTo(width);
+            expect(region.height).toBeCloseTo(height);
+        },
+    );
+});
+
+describe('shrinkImageSearchRegion', () => {
+    // Khi bỏ bớt phần lân cận, tâm và cạnh đã chạm mức tối thiểu vẫn giữ nguyên.
+    it('should preserve the center while respecting the minimum edge', () => {
+        // Arrange
+        const target = shrinkImageSearchRegion;
+        const original = { left: 0.3, top: 0.2, width: 0.05, height: 0.5 };
+
+        // Act
+        const region = target(original);
+
+        // Assert
+        expect(region.left).toBe(original.left);
+        expect(region.width).toBe(0.05);
+        expect(region.top).toBeCloseTo(0.26);
+        expect(region.height).toBeCloseTo(0.38);
     });
 });
 

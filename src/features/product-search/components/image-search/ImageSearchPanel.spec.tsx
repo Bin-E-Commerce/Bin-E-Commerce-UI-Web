@@ -1,5 +1,6 @@
 // Kiểm tra chọn ảnh, trạng thái tìm, fallback và lỗi của UI mà không gọi API hoặc mở file picker thật.
 import {
+    act,
     fireEvent,
     render,
     screen,
@@ -11,7 +12,13 @@ import { ImageSearchPanel } from './ImageSearchPanel';
 import type { ImageSearchPanelProps } from '../../types/image-search.types';
 import { createImageRegionFile } from '../../utils/image-search-region';
 
-jest.mock('../../utils/image-search-region');
+// Giữ thuật toán tọa độ thật và chỉ mô phỏng encoder Canvas của trình duyệt.
+jest.mock('../../utils/image-search-region', () => ({
+    ...jest.requireActual<typeof import('../../utils/image-search-region')>(
+        '../../utils/image-search-region',
+    ),
+    createImageRegionFile: jest.fn(),
+}));
 
 // Mô phỏng trang cha giữ trạng thái dialog để test được đường mở và đóng thực tế.
 function ControlledImageSearchPanel(props: ImageSearchPanelProps) {
@@ -104,6 +111,179 @@ describe('ImageSearchPanel', () => {
                 screen.getByRole('button', { name: 'Tìm tương tự' }),
             ).toHaveFocus(),
         );
+    });
+
+    // Mô phỏng thao tác chạm của trình duyệt khi JSDOM chưa cung cấp PointerEvent.
+    function dispatchPointer(
+        target: HTMLElement,
+        type: 'pointerdown' | 'pointermove' | 'pointerup',
+        x: number,
+        y: number,
+        pointerId = 1,
+    ): void {
+        const event = new MouseEvent(type, {
+            bubbles: true,
+            button: 0,
+            clientX: x,
+            clientY: y,
+        });
+        Object.defineProperties(event, {
+            pointerId: { value: pointerId },
+            isPrimary: { value: true },
+            pointerType: { value: 'touch' },
+        });
+        fireEvent(target, event);
+    }
+
+    // Dựng ảnh ngang đã giải mã trong JSDOM để kiểm tọa độ pointer theo tỷ lệ thật.
+    async function openCropForPointerTest() {
+        const original = new File(['photo'], 'two-items.png', {
+            type: 'image/png',
+        });
+        const cropped = new File(['crop'], 'vung-anh.png', {
+            type: 'image/png',
+        });
+        jest.mocked(createImageRegionFile).mockResolvedValue(cropped);
+        jest.mocked(mockProps.onCropImage).mockReturnValue(true);
+        renderTarget({
+            selectedImage: original,
+            previewUrl: 'blob:test-preview',
+        });
+        fireEvent.click(screen.getByRole('button', { name: 'Chọn vùng ảnh' }));
+
+        const dialog = screen.getByRole('dialog');
+        const canvas = within(dialog).getByRole('button', {
+            name: 'Ảnh đầy đủ bạn đã chọn để tìm sản phẩm tương tự',
+        }) as HTMLButtonElement;
+        const source = within(canvas).getByRole('img');
+        Object.defineProperties(source, {
+            naturalWidth: { value: 800 },
+            naturalHeight: { value: 400 },
+        });
+        Object.defineProperty(canvas, 'setPointerCapture', {
+            value: jest.fn(),
+        });
+        jest.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({
+            x: 0,
+            y: 0,
+            left: 0,
+            top: 0,
+            width: 400,
+            height: 200,
+            right: 400,
+            bottom: 200,
+            toJSON: () => ({}),
+        });
+        // Next Image gọi onLoad sau bước decode, kể cả khi test không tải ảnh thật.
+        await act(async () => {
+            fireEvent.load(source);
+        });
+        return { dialog, canvas, cropped };
+    }
+
+    // Chạm hai món khác nhau trước khi xác nhận phải dùng vùng của lần chạm cuối và chưa gửi ảnh.
+    it('should let the user tap another item and shrink the preview before confirming', async () => {
+        // Arrange
+        const { dialog, canvas, cropped } = await openCropForPointerTest();
+
+        // Act
+        dispatchPointer(canvas, 'pointerdown', 100, 100);
+        dispatchPointer(canvas, 'pointerup', 102, 99);
+        dispatchPointer(canvas, 'pointerdown', 300, 100);
+        dispatchPointer(canvas, 'pointerup', 300, 100);
+        fireEvent.click(
+            within(dialog).getByRole('button', { name: 'Thu khung' }),
+        );
+
+        // Assert
+        expect(createImageRegionFile).not.toHaveBeenCalled();
+        expect(
+            within(dialog).getByRole('img', {
+                name: 'Xem trước vùng ảnh sẽ dùng để tìm',
+            }),
+        ).toBeInTheDocument();
+        fireEvent.click(
+            within(dialog).getByRole('button', { name: 'Dùng vùng đã chọn' }),
+        );
+        await waitFor(() =>
+            expect(mockProps.onCropImage).toHaveBeenCalledWith(
+                {
+                    file: cropped,
+                    region: {
+                        left: expect.closeTo(0.5714),
+                        top: expect.closeTo(0.1428),
+                        width: expect.closeTo(0.3572),
+                        height: expect.closeTo(0.7144),
+                    },
+                },
+                'blob:test-preview',
+            ),
+        );
+        expect(mockProps.onStartSearch).not.toHaveBeenCalled();
+    });
+
+    // Chạm trong khung dời tâm nhưng giữ cỡ. Chạm hoặc nhả pointer khác trên tay nắm không sửa vùng.
+    it('should recenter an existing region and keep its size on a corner tap', async () => {
+        // Arrange
+        const { dialog, canvas, cropped } = await openCropForPointerTest();
+        const controls = within(dialog);
+        const shrinkButton = controls.getByRole('button', {
+            name: 'Thu khung',
+        });
+        expect(shrinkButton).toBeDisabled();
+
+        // Act
+        dispatchPointer(canvas, 'pointerdown', 100, 100);
+        dispatchPointer(canvas, 'pointerup', 100, 100);
+        dispatchPointer(canvas, 'pointerdown', 155, 100);
+        dispatchPointer(canvas, 'pointerup', 250, 100, 2);
+        dispatchPointer(canvas, 'pointerup', 155, 100);
+        const handle = canvas.querySelector<HTMLElement>(
+            '[data-crop-corner="top-left"]',
+        )!;
+        dispatchPointer(handle, 'pointerdown', 68, 12);
+        dispatchPointer(canvas, 'pointerup', 68, 12);
+
+        // Assert
+        expect(controls.getByRole('button', { name: 'Thu khung' })).toBe(
+            shrinkButton,
+        );
+        expect(shrinkButton).toBeEnabled();
+        fireEvent.click(
+            controls.getByRole('button', { name: 'Dùng vùng đã chọn' }),
+        );
+        await waitFor(() =>
+            expect(mockProps.onCropImage).toHaveBeenCalledWith(
+                {
+                    file: cropped,
+                    region: {
+                        left: expect.closeTo(0.1525),
+                        top: expect.closeTo(0.03),
+                        width: expect.closeTo(0.47),
+                        height: expect.closeTo(0.94),
+                    },
+                },
+                'blob:test-preview',
+            ),
+        );
+        expect(mockProps.onStartSearch).not.toHaveBeenCalled();
+    });
+
+    // Kéo từ sát mép ra ngoài tạo vùng quá nhỏ. Tọa độ kẹp trong ảnh không được biến lần kéo thành chạm.
+    it('should not select a product when a drag starts at the edge and leaves the image', async () => {
+        // Arrange
+        const { dialog, canvas } = await openCropForPointerTest();
+
+        // Act
+        dispatchPointer(canvas, 'pointerdown', 2, 100);
+        dispatchPointer(canvas, 'pointermove', -36, 100);
+        dispatchPointer(canvas, 'pointerup', -50, 100);
+
+        // Assert
+        expect(
+            within(dialog).getByRole('button', { name: 'Dùng vùng đã chọn' }),
+        ).toBeDisabled();
+        expect(createImageRegionFile).not.toHaveBeenCalled();
     });
 
     // Có thể quay lại toàn ảnh từ cùng hộp thoại và giữ nguyên ảnh gốc ở preview.

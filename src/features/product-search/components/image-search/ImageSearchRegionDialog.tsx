@@ -4,7 +4,7 @@
 import Image from 'next/image';
 import { useId, useRef, useState } from 'react';
 import type { KeyboardEvent, PointerEvent, SyntheticEvent } from 'react';
-import { Check, Crop, Expand, ImageIcon } from 'lucide-react';
+import { Check, Crop, Expand, ImageIcon, Shrink } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import {
     DialogContent,
@@ -20,12 +20,16 @@ import type {
     ImageSearchRegionPoint,
 } from '../../types/image-search.types';
 import {
+    centerImageSearchRegion,
     createImageRegionFile,
     expandImageSearchRegion,
+    getImageSearchTapRegion,
+    MIN_REGION_FRACTION,
+    shrinkImageSearchRegion,
 } from '../../utils/image-search-region';
 
-const MIN_REGION_FRACTION = 0.05;
 const KEYBOARD_STEP = 0.05;
+const TAP_TOLERANCE_PX = 6;
 const cornerHandles = [
     { id: 'top-left', x: 0, y: 0, cursor: 'cursor-nwse-resize' },
     { id: 'top-right', x: 1, y: 0, cursor: 'cursor-nesw-resize' },
@@ -57,21 +61,51 @@ function toRegion(start: ImageSearchRegionPoint, end: ImageSearchRegionPoint) {
     };
 }
 
-// Khi kéo bên trong, giữ kích thước và chỉ thay vị trí. Vẽ mới hoặc kéo tay nắm giữ một góc cố định.
+// Tính từ vùng trước lúc kéo để tránh dồn sai số giữa các event.
+// Khi đổi kích thước, chỉ áp độ dịch của con trỏ lên tay nắm để khung không nhảy tại điểm bắt đầu.
 function regionFromDrag(
     drag: ImageSearchCropDrag,
     point: ImageSearchRegionPoint,
 ): ImageSearchRegion {
-    const { start, previous } = drag;
-    if (drag.mode !== 'move' || !previous) return toRegion(start, point);
+    const { start } = drag;
+    if (drag.mode === 'draw') return toRegion(start, point);
+    const previous = drag.previous;
+    const dx = point.x - start.x;
+    const dy = point.y - start.y;
+    if (drag.mode === 'resize') {
+        const { x, y } = drag.corner;
+        return toRegion(
+            {
+                x: previous.left + (1 - x) * previous.width,
+                y: previous.top + (1 - y) * previous.height,
+            },
+            {
+                x: clamp(previous.left + x * previous.width + dx, 1),
+                y: clamp(previous.top + y * previous.height + dy, 1),
+            },
+        );
+    }
     return {
         ...previous,
-        left: clamp(previous.left + point.x - start.x, 1 - previous.width),
-        top: clamp(previous.top + point.y - start.y, 1 - previous.height),
+        left: clamp(previous.left + dx, 1 - previous.width),
+        top: clamp(previous.top + dy, 1 - previous.height),
     };
 }
 
-// Đánh giá kích thước để thao tác click hoặc chạm ngắn không ghi đè vùng đã chọn.
+// Đo theo pixel màn hình để kéo ra ngoài ảnh không bị hiểu là chạm do tọa độ ảnh đã kẹp ở mép.
+function passedTapTolerance(
+    drag: ImageSearchCropDrag,
+    event: PointerEvent<HTMLButtonElement>,
+): boolean {
+    return (
+        Math.hypot(
+            event.clientX - drag.origin.x,
+            event.clientY - drag.origin.y,
+        ) > TAP_TOLERANCE_PX
+    );
+}
+
+// Loại vùng do một lần kéo quá ngắn trước khi hiển thị bản xem trước hoặc dựng file.
 function isUsableRegion(region: ImageSearchRegion): boolean {
     return (
         region.width >= MIN_REGION_FRACTION &&
@@ -103,6 +137,10 @@ export function ImageSearchRegionDialog({
     const hasRegion = region !== null && isUsableRegion(region);
     const canExpandRegion =
         hasRegion && (region.width < 1 || region.height < 1);
+    const canShrinkRegion =
+        hasRegion &&
+        (region.width > MIN_REGION_FRACTION ||
+            region.height > MIN_REGION_FRACTION);
     const cropAspect = hasRegion
         ? (sourceAspect * region.width) / region.height
         : 0;
@@ -110,7 +148,12 @@ export function ImageSearchRegionDialog({
     // Tay nắm giữ góc đối diện cố định. Kéo trong vùng thì di chuyển khung, kéo ngoài vùng thì vẽ mới.
     // Lưu vùng trước khi kéo để có thể hoàn tác nếu thao tác bị gián đoạn hoặc kết thúc quá nhỏ.
     function handleStart(event: PointerEvent<HTMLButtonElement>): void {
-        if (!event.isPrimary || event.button !== 0 || encodingRef.current)
+        if (
+            !event.isPrimary ||
+            event.button !== 0 ||
+            encodingRef.current ||
+            dragRef.current
+        )
             return;
         if (!imageRef.current?.naturalWidth) return;
         const point = getRegionPoint(event);
@@ -120,15 +163,14 @@ export function ImageSearchRegionDialog({
                 ? event.target.dataset.cropCorner
                 : undefined;
         const corner = cornerHandles.find(({ id }) => id === cornerId);
+        const gesture = {
+            start: point,
+            origin: { x: event.clientX, y: event.clientY },
+            pointerId: event.pointerId,
+            didDrag: false,
+        };
         if (corner && previous) {
-            dragRef.current = {
-                mode: 'resize',
-                previous,
-                start: {
-                    x: previous.left + (1 - corner.x) * previous.width,
-                    y: previous.top + (1 - corner.y) * previous.height,
-                },
-            };
+            dragRef.current = { ...gesture, mode: 'resize', previous, corner };
         } else {
             const isInside =
                 previous &&
@@ -136,37 +178,49 @@ export function ImageSearchRegionDialog({
                 point.x <= previous.left + previous.width &&
                 point.y >= previous.top &&
                 point.y <= previous.top + previous.height;
-            dragRef.current = {
-                mode: isInside ? 'move' : 'draw',
-                previous,
-                start: point,
-            };
+            dragRef.current =
+                isInside && previous
+                    ? { ...gesture, mode: 'move', previous }
+                    : { ...gesture, mode: 'draw', previous };
         }
         setHasError(false);
         // Giữ thao tác liên tục khi tay kéo ra ngoài biên của ảnh.
         event.currentTarget.setPointerCapture(event.pointerId);
     }
 
-    // Tiến độ kéo chỉ thay lớp hiển thị trên ảnh, không mã hóa từng khung.
+    // Bỏ qua rung tay trước khi kéo, để vùng và preview cũ không nhấp nháy.
+    // Khi đã vượt ngưỡng, kéo quay về điểm đầu vẫn là kéo trong lượt này.
     function handleMove(event: PointerEvent<HTMLButtonElement>): void {
-        if (event.isPrimary && dragRef.current) {
-            setRegion(regionFromDrag(dragRef.current, getRegionPoint(event)));
-        }
+        const drag = dragRef.current;
+        if (!drag || drag.pointerId !== event.pointerId) return;
+        if (!drag.didDrag && !passedTapTolerance(drag, event)) return;
+        drag.didDrag = true;
+        setRegion(regionFromDrag(drag, getRegionPoint(event)));
     }
 
-    // Click dùng để focus; chỉ cập nhật vùng nếu thao tác kéo tạo vùng đủ lớn.
+    // Chạm ngoài khung tạo vùng mới; chạm trong khung dời tâm và giữ cỡ đã chỉnh.
+    // Chạm tay nắm không thay cỡ. Khi kéo, chỉ thay vùng đã lưu nếu khung mới đủ lớn.
     function handleEnd(event: PointerEvent<HTMLButtonElement>): void {
         const drag = dragRef.current;
-        if (!event.isPrimary || !drag) return;
+        if (!drag || drag.pointerId !== event.pointerId) return;
         dragRef.current = null;
+        if (!drag.didDrag && !passedTapTolerance(drag, event)) {
+            if (drag.mode === 'resize') return;
+            if (drag.mode === 'move') {
+                setRegion(centerImageSearchRegion(drag.start, drag.previous));
+            } else if (sourceAspect > 0) {
+                setRegion(getImageSearchTapRegion(drag.start, sourceAspect));
+            }
+            return;
+        }
         const nextRegion = regionFromDrag(drag, getRegionPoint(event));
         setRegion(isUsableRegion(nextRegion) ? nextRegion : drag.previous);
     }
 
     // Khôi phục vùng hợp lệ gần nhất nếu thiết bị thu hồi pointer trước khi thả.
-    function handleCancel(): void {
+    function handleCancel(event: PointerEvent<HTMLButtonElement>): void {
         const drag = dragRef.current;
-        if (!drag) return;
+        if (!drag || drag.pointerId !== event.pointerId) return;
         dragRef.current = null;
         setRegion(drag.previous);
     }
@@ -258,6 +312,13 @@ export function ImageSearchRegionDialog({
         setHasError(false);
     }
 
+    // Thu khung cục bộ khi preview còn món khác; giữ nguyên tâm để khách dễ đối chiếu.
+    function shrinkRegion(): void {
+        if (!canShrinkRegion || !region || encodingRef.current) return;
+        setRegion(shrinkImageSearchRegion(region));
+        setHasError(false);
+    }
+
     // Dùng lại nguồn đã tải lên trước đó, phiên cũ được hủy qua đúng callback thay vùng.
     function useOriginal(): void {
         if (!hasImageCrop || onCropImage(null, previewUrl)) onClose();
@@ -275,10 +336,10 @@ export function ImageSearchRegionDialog({
                 </span>
                 <div className="min-w-0 space-y-1">
                     <DialogTitle className="text-base leading-tight font-semibold tracking-tight text-neutral-950 sm:text-lg md:text-xl">
-                        Chọn vùng tìm kiếm
+                        Chọn món cần tìm
                     </DialogTitle>
                     <DialogDescription className="text-xs leading-relaxed text-neutral-600 md:text-sm">
-                        Khoanh món bạn muốn tìm.
+                        Chạm vào món hoặc kéo để khoanh vùng.
                     </DialogDescription>
                 </div>
             </DialogHeader>
@@ -368,9 +429,7 @@ export function ImageSearchRegionDialog({
                                 Vùng dùng để tìm
                             </p>
                             <p className="mt-0.5 text-xs leading-snug text-neutral-600">
-                                {hasRegion
-                                    ? 'Chỉ phần ảnh trong khung'
-                                    : 'Chưa khoanh vùng'}
+                                Giữ một món trong khung.
                             </p>
                         </div>
                         <div className="col-start-1 row-span-2 row-start-1 flex aspect-[4/3] items-center justify-center overflow-hidden rounded-lg border border-neutral-200 bg-neutral-100 md:row-span-1 md:row-start-2">
@@ -408,22 +467,32 @@ export function ImageSearchRegionDialog({
                             )}
                         </div>
                         <p className="col-start-2 row-start-2 text-xs leading-relaxed text-neutral-600 md:col-start-1 md:row-start-3">
-                            Kéo để khoanh, kéo góc để chỉnh kích thước. Giữ trọn
-                            dáng món bạn cần tìm.
+                            Giữ trọn dáng món bạn cần tìm. Kéo góc để chỉnh
+                            khung nếu còn món khác.
                         </p>
-                        {hasRegion ? (
+                        {/* Giữ chỗ cho hai nút để vùng ảnh không dịch giữa lượt kéo đầu tiên. */}
+                        <div className="col-span-full grid grid-cols-2 gap-1.5">
                             <Button
                                 type="button"
                                 variant="outline"
                                 size="sm"
-                                className="col-span-full justify-self-start md:justify-self-stretch"
+                                onClick={shrinkRegion}
+                                disabled={!canShrinkRegion || isEncoding}
+                            >
+                                <Shrink aria-hidden="true" />
+                                Thu khung
+                            </Button>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
                                 onClick={expandRegion}
                                 disabled={!canExpandRegion || isEncoding}
                             >
                                 <Expand aria-hidden="true" />
                                 Nới khung
                             </Button>
-                        ) : null}
+                        </div>
                     </div>
                 </div>
                 <p id={helpId} className="sr-only">

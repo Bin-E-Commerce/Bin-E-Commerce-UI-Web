@@ -310,6 +310,14 @@ export function ImageSearchPanel({
                     </strong>{' '}
                     Khoanh riêng sản phẩm để bỏ chữ và thanh giao diện.
                 </p>
+            ) : selectedImage &&
+              !hasImageCrop &&
+              !isSearching &&
+              !hasActiveSearch ? (
+                <p className="px-3 pb-2 text-xs text-neutral-600 sm:px-4">
+                    Ảnh có nhiều món? Chọn vùng ảnh rồi chạm vào món bạn cần
+                    tìm.
+                </p>
             ) : null}
 
             <div className="flex flex-col gap-2 px-3 pb-3 sm:flex-row sm:items-center sm:justify-between sm:px-4 sm:pb-3">
