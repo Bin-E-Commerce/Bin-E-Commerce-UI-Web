@@ -184,7 +184,7 @@ describe('ProductSearchPage image crop recovery', () => {
             false,
         );
         expect(mockSelectImage).toHaveBeenCalledWith(pendingImage, crop);
-        expect(mockStartImageSearch).toHaveBeenCalledWith(crop.file);
+        expect(mockStartImageSearch).toHaveBeenCalledWith(crop.file, true);
 
         // Act
         jest.mocked(useImageSearchIntent).mockReturnValue({

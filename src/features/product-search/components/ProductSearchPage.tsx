@@ -140,9 +140,9 @@ export function ProductSearchPage() {
         Boolean(imageSearch.previewUrl);
     const hasPriceOrRatingFilter = Boolean(
         filters.minPrice !== undefined ||
-            filters.maxPrice !== undefined ||
-            filters.minRating !== undefined ||
-            filters.inStock,
+        filters.maxPrice !== undefined ||
+        filters.minRating !== undefined ||
+        filters.inStock,
     );
 
     // Chỉ gửi POST khi URL đích đã được áp dụng, kể cả khi trang catalog đã mount.
@@ -160,9 +160,10 @@ export function ProductSearchPage() {
         consumedSearchesRef.current.add(pendingSearch);
         clearPendingSearch();
         const { file, crop } = pendingSearch;
-        if (!file || selectImage(file, crop)) {
-            startImageSearch(crop?.file ?? file);
-        }
+        if (file && !selectImage(file, crop)) return;
+        // Ảnh crop từ header đã có File và trạng thái chọn vùng, không chờ hook render lại.
+        if (crop) startImageSearch(crop.file, true);
+        else startImageSearch(file);
     }, [
         clearPendingSearch,
         currentProductHref,

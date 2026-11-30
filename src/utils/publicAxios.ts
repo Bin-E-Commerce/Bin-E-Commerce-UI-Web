@@ -37,14 +37,15 @@ publicAxios.interceptors.response.use(
         completeAxiosRequest(response.config);
         return response;
     },
+    // Kết thúc theo dõi cả request bị hủy và chuyển lý do hủy về cho caller.
     (error) => {
         completeAxiosRequest(error.config, error);
-        // Không log error khi /auth/refresh fail (hành vi bình thường khi chưa đăng nhập hoặc service chưa chạy)
         const isRefreshError = error.config?.url?.includes(
             `${API_VERSION}/auth/refresh`,
         );
 
-        if (!isRefreshError) {
+        // Khách chưa đăng nhập hoặc đổi ảnh giữa lượt tìm không phải lỗi cần ghi console.
+        if (!isRefreshError && !axios.isCancel(error)) {
             console.error(
                 'Public API Error:',
                 error.response?.data?.message || error.message,

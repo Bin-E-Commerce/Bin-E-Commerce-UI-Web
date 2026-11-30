@@ -3,6 +3,11 @@ import type { ListProductsParams, PublicProduct } from './product.types';
 
 export type ProductImageSearchParams = Omit<ListProductsParams, 'status'>;
 
+// Chỉ lượt upload có thể nói rằng khách đã chọn một vùng; phân trang dùng phiên được tạo trước.
+export type ProductImageSearchUploadParams = ProductImageSearchParams & {
+    imageScope?: 'region';
+};
+
 interface ProductImageSearchPage {
     items: PublicProduct[];
     total: number;

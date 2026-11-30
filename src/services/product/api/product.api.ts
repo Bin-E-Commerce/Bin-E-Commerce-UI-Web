@@ -13,6 +13,7 @@ import type {
 import type {
     ProductImageSearchParams,
     ProductImageSearchResponse,
+    ProductImageSearchUploadParams,
 } from '../types/product-image-search.types';
 import authorizedAxios from '@/utils/authorizedAxios';
 import publicAxios from '@/utils/publicAxios';
@@ -31,7 +32,7 @@ export const productService = {
     // Timeout riêng bao trùm tạo vector, truy vấn Qdrant và lấy dữ liệu catalog trong giới hạn Gateway.
     searchProductsByImage: (
         image: File,
-        params: ProductImageSearchParams,
+        params: ProductImageSearchUploadParams,
         signal?: AbortSignal,
     ) =>
         publicAxios

@@ -123,10 +123,18 @@ export function useImageSearch(filters: ProductSearchFilters, enabled = true) {
         unknown,
         ImageSearchMutationVariables
     >({
-        mutationFn: ({ file, params: searchParams, controller }) =>
+        // Phạm vi vùng chọn đi cùng POST; giữ bộ lọc dùng cho cache của GET theo đúng phiên.
+        mutationFn: ({
+            file,
+            params: searchParams,
+            focusedRegion,
+            controller,
+        }) =>
             productService.searchProductsByImage(
                 file,
-                searchParams,
+                focusedRegion
+                    ? { ...searchParams, imageScope: 'region' }
+                    : searchParams,
                 controller.signal,
             ),
         onSuccess: (response, variables) => {
@@ -264,8 +272,9 @@ export function useImageSearch(filters: ProductSearchFilters, enabled = true) {
 
     // Ref controller khóa request đồng bộ để thao tác chọn ảnh và tìm từ header có thể chạy trong cùng lượt render.
     // Chọn ảnh mới đã giải phóng khóa của ảnh cũ; nhấn lặp khi cùng request còn chạy vẫn bị chặn.
+    // Từ header có thể truyền cờ crop trực tiếp vì React chưa render lại vùng vừa chọn.
     const startImageSearch = useCallback(
-        (imageOverride?: File): void => {
+        (imageOverride?: File, focusedOverride?: true): void => {
             const image = imageOverride ?? imageCrop?.file ?? selectedImage;
             if (!image || uploadControllerRef.current) return;
 
@@ -277,6 +286,8 @@ export function useImageSearch(filters: ProductSearchFilters, enabled = true) {
             mutateImage({
                 file: image,
                 params,
+                focusedRegion:
+                    focusedOverride === true || image === imageCrop?.file,
                 selectionVersion: selectionVersionRef.current,
                 controller,
             });

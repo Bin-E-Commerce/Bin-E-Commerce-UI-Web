@@ -8,6 +8,7 @@ import type { RefObject } from 'react';
 export interface ImageSearchMutationVariables {
     file: File;
     params: ProductImageSearchParams;
+    focusedRegion: boolean;
     selectionVersion: number;
     controller: AbortController;
 }

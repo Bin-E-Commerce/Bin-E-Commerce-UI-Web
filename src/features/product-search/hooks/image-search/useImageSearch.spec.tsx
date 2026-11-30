@@ -183,7 +183,7 @@ describe('useImageSearch', () => {
         await waitFor(() => expect(result.current.searchId).toBe('session-1'));
         expect(mockSearch).toHaveBeenCalledWith(
             crop.file,
-            expect.any(Object),
+            expect.objectContaining({ imageScope: 'region' }),
             expect.any(AbortSignal),
         );
         expect(result.current.selectedImage).toBe(original);
