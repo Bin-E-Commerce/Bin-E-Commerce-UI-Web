@@ -1,4 +1,4 @@
-// File này là root layout và nạp global styles/provider; nghiệp vụ shipment nằm ở feature component.
+// Root layout nạp style toàn cục và cung cấp context dùng chung cho các nhóm route.
 
 import type { Metadata } from 'next';
 
@@ -7,6 +7,7 @@ import { QueryProvider } from '@/components/providers/QueryProvider';
 import { Toaster } from '@/components/ui/sonner';
 import { NotificationProvider } from '@/common/notifications';
 import { InfrastructureStatusProvider } from '@/common/infrastructure-status';
+import { ImageSearchIntentProvider } from '@/features/product-search/components/image-search/ImageSearchIntentProvider';
 import {
     DEFAULT_OG_IMAGE_URL,
     SITE_DESCRIPTION,
@@ -46,7 +47,8 @@ export const metadata: Metadata = {
     },
 };
 
-// Root layout đặt Redux bên ngoài React Query để notification provider đọc được session và dùng chung cache toàn ứng dụng.
+// Redux bao ngoài React Query để thông báo đọc được phiên và dùng chung cache.
+// Context tìm ảnh giữ file trong bộ nhớ khi Header chuyển từ trang tài khoản sang danh mục.
 export default function RootLayout({
     children,
 }: {
@@ -59,7 +61,9 @@ export default function RootLayout({
                     <StoreProvider>
                         <QueryProvider>
                             <NotificationProvider>
-                                {children}
+                                <ImageSearchIntentProvider>
+                                    {children}
+                                </ImageSearchIntentProvider>
                             </NotificationProvider>
                         </QueryProvider>
                         <Toaster position="top-center" />

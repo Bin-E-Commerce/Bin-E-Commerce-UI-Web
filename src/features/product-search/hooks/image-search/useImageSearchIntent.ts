@@ -1,10 +1,10 @@
-// Cung cấp thao tác chuyển ảnh tạm giữa ô tìm kiếm và trang kết quả trong public layout.
+// Đọc yêu cầu tìm ảnh tạm từ context dùng chung giữa Header và danh mục sản phẩm.
 'use client';
 
 import { useContext } from 'react';
 import { ImageSearchIntentContext } from '@/features/product-search/components/image-search/ImageSearchIntentProvider';
 
-// Đảm bảo ô tìm kiếm và trang kết quả cùng nằm dưới provider của public layout.
+// Báo lỗi cấu hình nếu ô tìm kiếm hoặc trang kết quả nằm ngoài provider ở root layout.
 export function useImageSearchIntent() {
     const context = useContext(ImageSearchIntentContext);
     if (!context) {
