@@ -1,5 +1,6 @@
 // File này là adapter gọi Product Service qua API Gateway.
 // File không chứa state UI; mọi mutation review đều đi qua authorizedAxios để Gateway xác thực customer.
+import { isAxiosError } from 'axios';
 import { API_VERSION } from '@/config/api.config';
 import type {
     ListProductsParams,
@@ -28,25 +29,53 @@ export const productService = {
             )
             .then((response) => response.data),
 
-    // Gửi một ảnh raw đúng lúc khách chủ động tìm; body không được chuyển thành JSON hoặc lưu ở Web.
-    // Timeout riêng bao trùm tạo vector, truy vấn Qdrant và lấy dữ liệu catalog trong giới hạn Gateway.
-    searchProductsByImage: (
+    // Gửi ảnh raw và ý định chọn vùng khi khách chủ động tìm.
+    // Nếu API cũ chỉ từ chối cờ vùng ở bước xác thực, gửi lại đúng file và bộ lọc một lần.
+    // Giữ nguyên lỗi thật từ API và tôn trọng thao tác hủy, thay ảnh hoặc chọn vùng mới.
+    async searchProductsByImage(
         image: File,
         params: ProductImageSearchUploadParams,
         signal?: AbortSignal,
-    ) =>
-        publicAxios
-            .post<ProductImageSearchResponse>(
-                `${API_VERSION}/products/image-searches`,
-                image,
-                {
-                    params,
-                    signal,
-                    timeout: 30_000,
-                    headers: { 'Content-Type': image.type },
-                },
-            )
-            .then((response) => response.data),
+    ): Promise<ProductImageSearchResponse> {
+        // Cả hai request dùng chung bytes, MIME và tín hiệu hủy của cùng một lượt tìm.
+        const upload = (query: ProductImageSearchUploadParams) =>
+            publicAxios
+                .post<ProductImageSearchResponse>(
+                    `${API_VERSION}/products/image-searches`,
+                    image,
+                    {
+                        params: query,
+                        signal,
+                        timeout: 30_000,
+                        headers: { 'Content-Type': image.type },
+                    },
+                )
+                .then((response) => response.data);
+
+        try {
+            return await upload(params);
+        } catch (error) {
+            const { imageScope, ...filters } = params;
+            const response = isAxiosError<{ message?: unknown }>(error)
+                ? error.response
+                : undefined;
+            const message = response?.data?.message;
+
+            // Chỉ khôi phục lỗi whitelist đã biết trước khi server tạo phiên tìm ảnh.
+            // Nếu cùng phản hồi còn lỗi ảnh hoặc bộ lọc thì để caller xử lý lỗi đó.
+            if (
+                imageScope !== 'region' ||
+                signal?.aborted ||
+                response?.status !== 400 ||
+                !Array.isArray(message) ||
+                message.length !== 1 ||
+                message[0] !== 'property imageScope should not exist'
+            ) {
+                throw error;
+            }
+            return upload(filters);
+        }
+    },
 
     // Tải trang tiếp theo của cùng phiên bằng GET để không gửi hoặc embed lại ảnh truy vấn.
     getImageSearchResults: (
