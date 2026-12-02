@@ -14,6 +14,7 @@ import { formatMoney } from '../../utils/format-finance-money';
 
 // Hiển thị snapshot admin với số dư seller dùng được và tiền hàng đang chờ tách riêng.
 // Component chỉ định dạng dữ liệu API, không tự tính số dư hoặc trộn tiền hoàn khách vào ví seller.
+// Nhãn và tiền chờ ở hai dòng riêng để số tiền dài không ép nhãn trong thẻ hẹp.
 export function FinanceMetrics({ overview }: FinanceMetricsProps) {
     return (
         <section
@@ -86,26 +87,24 @@ export function FinanceMetrics({ overview }: FinanceMetricsProps) {
                         </span>
                     </div>
                     <p
-                        className={`relative z-10 mt-3 text-xl font-semibold tracking-tight tabular-nums ${'highlight' in metric ? 'text-white' : 'text-zinc-950'}`}
+                        className={`relative z-10 mt-3 text-xl font-semibold leading-tight tracking-tight tabular-nums [overflow-wrap:anywhere] ${'highlight' in metric ? 'text-white' : 'text-zinc-950'}`}
                     >
                         {formatMoney(metric.value)}
                     </p>
                     {/* Tách doanh thu chưa giải phóng khỏi số dư seller có thể rút hoặc dùng. */}
                     {'pendingSellerValue' in metric ? (
-                        <div className="relative z-10 mt-3 border-t border-zinc-100 pt-2.5">
-                            <div className="flex items-center justify-between gap-2">
-                                <span className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium leading-4 text-amber-700">
-                                    <Clock3
-                                        className="size-3.5 shrink-0"
-                                        aria-hidden="true"
-                                    />
-                                    <span>Tiền hàng đang chờ hoàn tất</span>
-                                </span>
-                                <span className="shrink-0 text-xs font-semibold tabular-nums text-amber-800">
-                                    {formatMoney(metric.pendingSellerValue)}
-                                </span>
+                        <div className="relative z-10 mt-3 rounded-lg border border-amber-100 bg-amber-50/70 p-2.5">
+                            <div className="flex min-w-0 items-start gap-1.5 text-[11px] font-medium leading-4 text-amber-800">
+                                <Clock3
+                                    className="mt-0.5 size-3.5 shrink-0"
+                                    aria-hidden="true"
+                                />
+                                <span>Tiền hàng chờ hoàn tất</span>
                             </div>
-                            <p className="mt-1 text-[10px] leading-4 text-zinc-500">
+                            <p className="mt-1.5 text-base font-semibold leading-snug tracking-tight tabular-nums text-amber-950 [overflow-wrap:anywhere]">
+                                {formatMoney(metric.pendingSellerValue)}
+                            </p>
+                            <p className="mt-1.5 text-[10px] leading-4 text-zinc-500">
                                 Đơn hoàn tất mới chuyển sang khả dụng; COD cần
                                 đối soát.
                             </p>
