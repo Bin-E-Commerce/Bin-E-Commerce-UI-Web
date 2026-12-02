@@ -1,47 +1,22 @@
 // Hook quản lý message đang mở, mở lại conversation và tải thêm message cũ theo cursor.
 // Hook không quản lý sidebar conversation và không tự scroll; page chịu trách nhiệm giữ vị trí đọc khi prepend message.
-import {
-    useCallback,
-    useEffect,
-    useRef,
-    useState,
-    type Dispatch,
-    type MutableRefObject,
-    type SetStateAction,
-} from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { getSellerCopilotConversation } from '@/services/seller/api/seller-copilot.api';
 import type { SellerCopilotChatMessage } from '../../types/chat/seller-copilot-chat.types';
 import type { SellerCopilotLoadedModeSession } from '../../types/chat/seller-copilot-chat.types';
 import { SELLER_COPILOT_MESSAGE_PAGE_SIZE } from '../../constants/seller-copilot-pagination.constants';
+import type {
+    UseSellerCopilotMessagesOptions,
+    SellerCopilotMessagesController,
+} from '../../types/chat/seller-copilot-messages.types';
 import { mapPersistedMessage } from '../../utils/messages/map-persisted-message';
 
-interface UseSellerCopilotMessagesOptions {
-    accessToken?: string | null;
-    isStreaming: boolean;
-    setError: Dispatch<SetStateAction<string | undefined>>;
-    streamAbortRef: MutableRefObject<AbortController | null>;
-}
-
-export interface SellerCopilotMessagesController {
-    messages: SellerCopilotChatMessage[];
-    setMessages: Dispatch<SetStateAction<SellerCopilotChatMessage[]>>;
-    conversationId?: string;
-    setConversationId: Dispatch<SetStateAction<string | undefined>>;
-    isLoadingMoreMessages: boolean;
-    isLoadingConversation: boolean;
-    hasMoreMessages: boolean;
-    loadConversation: (
-        conversationId: string,
-    ) => Promise<SellerCopilotLoadedModeSession | undefined>;
-    loadMoreConversationMessages: () => Promise<void>;
-    resetMessages: () => void;
-}
-
 // Quản lý vòng đời message của conversation hiện tại.
-// Khi đổi user, hook xóa ngay message cũ trước khi gọi API để không làm lộ dữ liệu giữa hai session.
+// Khi đổi owner hoặc phiên đăng nhập, hook xóa message cũ; refresh token trong cùng phiên giữ lịch sử đang đọc.
 // Khi tải message cũ, hook giữ cursor và chống request trùng; việc bù scrollTop được page thực hiện sau khi state cập nhật.
 export function useSellerCopilotMessages({
     accessToken,
+    authSessionKey,
     isStreaming,
     setError,
     streamAbortRef,
@@ -71,13 +46,13 @@ export function useSellerCopilotMessages({
         setIsLoadingMoreMessages(false);
     }, []);
 
-    // Khi access token đổi, xóa state cũ trước khi tải dữ liệu của owner mới.
+    // Refresh token chỉ đổi chứng thực của cùng phiên; reset theo owner/session để không xóa ID URL đang mở giữa request retry.
     useEffect(() => {
         resetMessages();
         return () => {
             conversationAbortRef.current?.abort();
         };
-    }, [accessToken, resetMessages]);
+    }, [authSessionKey, resetMessages]);
 
     // Mở conversation bằng trang message mới nhất và trả mode cuối cùng đã lưu để composer khôi phục đúng nguồn.
     // Đặt ID đích và trạng thái loading trước khi xóa message để UI không hiểu nhầm đây là trang chào của chat mới.
@@ -101,6 +76,13 @@ export function useSellerCopilotMessages({
             setIsLoadingMoreMessages(false);
             setMessages([]);
             setError(undefined);
+            // Request treo phải kết thúc bằng trạng thái lỗi có thể thử lại; hủy do chuyển chat vẫn được xử lý riêng.
+            const timeout = setTimeout(() => {
+                if (conversationAbortRef.current === controller) {
+                    setError('Mở cuộc trò chuyện quá lâu. Bạn thử mở lại nhé.');
+                    controller.abort();
+                }
+            }, 20_000);
 
             try {
                 const result = await getSellerCopilotConversation(
@@ -161,6 +143,7 @@ export function useSellerCopilotMessages({
                 }
                 return undefined;
             } finally {
+                clearTimeout(timeout);
                 if (conversationAbortRef.current === controller) {
                     conversationAbortRef.current = null;
                     setIsLoadingConversation(false);

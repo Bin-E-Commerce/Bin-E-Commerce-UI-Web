@@ -20,6 +20,12 @@ const DEFAULT_INTERACTION_MODE: SellerCopilotInteractionMode = 'shop_data';
 // Chắp nối message/history/stream; khi tạo phiên mới, hủy request và reset mode để không mang nguồn của phiên trước sang phiên mới.
 export function useSellerCopilot() {
     const accessToken = useAppSelector((state) => state.auth.accessToken);
+    // Token có thể được refresh trong cùng phiên; khóa owner/session mới quyết định khi nào xóa lịch sử đang đọc.
+    const authSessionKey = useAppSelector((state) =>
+        state.auth.user
+            ? `${state.auth.user.id}:${state.auth.sessionId ?? ''}`
+            : undefined,
+    );
     const [interactionMode, setInteractionMode] =
         useState<SellerCopilotInteractionMode>(DEFAULT_INTERACTION_MODE);
     const [isModeChanging, setIsModeChanging] = useState(false);
@@ -31,6 +37,7 @@ export function useSellerCopilot() {
 
     const messagesController = useSellerCopilotMessages({
         accessToken,
+        authSessionKey,
         isStreaming,
         setError,
         streamAbortRef,
@@ -188,6 +195,7 @@ export function useSellerCopilot() {
     );
 
     return {
+        authSessionKey,
         messages: messagesController.messages,
         conversations: conversationsController.conversations,
         conversationId: messagesController.conversationId,

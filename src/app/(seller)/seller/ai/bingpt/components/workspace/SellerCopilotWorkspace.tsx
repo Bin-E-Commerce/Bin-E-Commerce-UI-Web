@@ -39,6 +39,7 @@ export default function SellerCopilotWorkspace({
     const isProgrammaticScrollRef = useRef(false);
     const previousRouteConversationIdRef = useRef(initialConversationId);
     const {
+        authSessionKey,
         messages,
         conversations,
         conversationId,
@@ -70,6 +71,7 @@ export default function SellerCopilotWorkspace({
     const hasMessages = messages.length > 0;
     const isOpeningRoutedConversation =
         Boolean(initialConversationId) &&
+        !error &&
         (conversationId !== initialConversationId || isLoadingConversation);
 
     const loadConversationRef = useRef(loadConversation);
@@ -91,16 +93,16 @@ export default function SellerCopilotWorkspace({
         loadConversationRef.current = loadConversation;
     }, [loadConversation]);
 
-    // Layout giữ workspace sống qua các route con; chỉ ID URL mới quyết định khi nào tải lại message.
+    // Tải lại khi đổi chat hoặc phiên owner, kể cả khi chứng thực vừa sẵn sàng sau lần render đầu.
     // Khi quay từ conversation về route gốc thì xóa session đang mở; lần vào trang gốc đầu tiên không reset thừa.
     useEffect(() => {
-        if (initialConversationId) {
+        if (initialConversationId && authSessionKey) {
             void loadConversationRef.current(initialConversationId);
         } else if (previousRouteConversationIdRef.current) {
             startNewConversation();
         }
         previousRouteConversationIdRef.current = initialConversationId;
-    }, [initialConversationId, startNewConversation]);
+    }, [initialConversationId, authSessionKey, startNewConversation]);
 
     // Tạo phiên sạch rồi trở về route gốc; drawer mobile được đóng để seller thấy ngay khung chat mới.
     const handleNewConversation = useCallback(() => {
@@ -385,11 +387,28 @@ export default function SellerCopilotWorkspace({
                                 <LoaderCircle className="size-4 animate-spin" />
                                 <span>Đang mở cuộc trò chuyện...</span>
                             </div>
-                        ) : conversationId ? (
-                            <div className="flex min-h-[calc(100dvh-13rem)] items-center justify-center px-4 text-center text-sm text-zinc-500">
-                                {error
-                                    ? 'Không thể tải nội dung cuộc trò chuyện. Hãy chọn lại cuộc trò chuyện để thử lại.'
-                                    : 'Cuộc trò chuyện này chưa có tin nhắn.'}
+                        ) : conversationId || initialConversationId ? (
+                            <div className="flex min-h-[calc(100dvh-13rem)] flex-col items-center justify-center gap-3 px-4 text-center text-sm text-zinc-500">
+                                <p>
+                                    {error
+                                        ? 'Không thể tải nội dung cuộc trò chuyện.'
+                                        : 'Cuộc trò chuyện này chưa có tin nhắn.'}
+                                </p>
+                                {error ? (
+                                    <Button
+                                        type="button"
+                                        variant="outline"
+                                        onClick={() => {
+                                            const targetId =
+                                                initialConversationId ??
+                                                conversationId;
+                                            if (targetId)
+                                                void loadConversation(targetId);
+                                        }}
+                                    >
+                                        Thử mở lại
+                                    </Button>
+                                ) : null}
                             </div>
                         ) : (
                             <SellerCopilotEmptyState
