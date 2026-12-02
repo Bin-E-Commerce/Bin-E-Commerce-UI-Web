@@ -65,8 +65,9 @@ export function SellerCopilotComposer({
         setActiveTooltip(open ? tooltip : null);
     };
 
-    // Chuẩn hóa input và chỉ gửi khi mode cần thiết đã đổi thành công.
-    // Ref khóa event đồng bộ để Enter/click lặp trong lúc API đổi mode không tạo hai request.
+    // Nhận diện lệnh đầu câu để gửi đúng mode, kể cả lệnh tiếng Việt kết thúc bằng chữ có dấu.
+    // Chờ chuyển mode thành công trước khi gửi và giữ nội dung nếu thao tác chuyển thất bại.
+    // Ref khóa Enter/click lặp trong lúc đang chuyển để tránh gửi trùng.
     const submit = async (event: FormEvent<HTMLFormElement>) => {
         event.preventDefault();
         if (isComposerLocked || submitLockRef.current) return;
@@ -74,9 +75,10 @@ export function SellerCopilotComposer({
         submitLockRef.current = true;
         try {
             const typedAgentMention = /^@bingpt\b\s*/iu.test(input.trim());
+            // Dùng ranh giới chữ Unicode đồng nhất với backend; @giá là lệnh, còn @giáo và @giá-thử là token khác.
             const typedAgentCommand =
-                /^@(tồn-kho|ton-kho|giá|xả-hàng|xa-hang)\b/iu.test(
-                    input.trim(),
+                /^@(?:tồn-kho|ton-kho|giá|gia|xả-hàng|xa-hang)(?![\p{L}\p{N}_-])/iu.test(
+                    input.trim().normalize('NFC'),
                 );
             const value = input.trim().replace(/^@bingpt\b\s*/iu, '');
             if (!value || value.length > MAX_COPILOT_INPUT_LENGTH) return;
