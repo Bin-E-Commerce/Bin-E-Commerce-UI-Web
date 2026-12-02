@@ -1,4 +1,4 @@
-// Kiểm thử giao diện proposal tồn kho mục tiêu: một SKU phải có đúng một ô sửa và lưu đúng proposal.
+// Kiểm thử cách xem đề xuất tồn/giá và bảo đảm thao tác xác nhận chỉ áp dụng cho SKU đã chọn.
 import { fireEvent, render, screen } from '@testing-library/react';
 import { SellerCopilotActionProposalCard } from '@/app/(seller)/seller/ai/bingpt/components/chat/messages/cards/SellerCopilotActionProposalCard';
 import type { SellerCopilotActionProposal } from '@/services/seller/types/seller-copilot.types';
@@ -111,8 +111,8 @@ it('leaves slow-moving price recommendations unselected until the seller chooses
             productName: `Sản phẩm ${index + 1}`,
             variantId,
             variantName: 'Đen / M',
-            expectedPrice: 200000,
-            nextPrice: 180000,
+            expectedPrice: index === 0 ? 200000 : 160000,
+            nextPrice: index === 0 ? 180000 : 150000,
             minimumPrice: 150000,
             priceRecommendation: {
                 kind: 'SLOW_MOVING_CLEARANCE',
@@ -120,7 +120,7 @@ it('leaves slow-moving price recommendations unselected until the seller chooses
                 quantitySold: 2,
                 periodDays: 30,
                 requestedDiscountPercent: 10,
-                effectiveDiscountPercent: 10,
+                effectiveDiscountPercent: index === 0 ? 10 : 6.25,
             },
         },
         expiresAt: '2026-10-09T12:00:00.000Z',
@@ -139,11 +139,21 @@ it('leaves slow-moving price recommendations unselected until the seller chooses
 
     expect(screen.getAllByText(/bán 2 trong 30 ngày/i)).toHaveLength(2);
     expect(screen.getAllByText(/giá sàn 150\.000đ/i)).toHaveLength(2);
-    expect(screen.getByRole('button', { name: 'Xác nhận các dòng đã chọn' })).toBeDisabled();
+    expect(screen.getAllByText('Giá đề xuất')).toHaveLength(2);
+    expect(screen.getByText('200.000đ')).toBeVisible();
+    expect(screen.getByText('180.000đ')).toBeVisible();
+    expect(screen.getByText('Giảm 20.000đ')).toBeVisible();
+    expect(screen.getByText('Giảm 10.000đ')).toBeVisible();
+    expect(screen.getByText('Đã giới hạn ở giá sàn')).toBeVisible();
+    expect(
+        screen.getByRole('button', { name: 'Xác nhận các dòng đã chọn' }),
+    ).toBeDisabled();
 
     const checkboxes = screen.getAllByRole('checkbox');
     fireEvent.click(checkboxes[1]!);
-    fireEvent.click(screen.getByRole('button', { name: 'Xác nhận các dòng đã chọn' }));
+    fireEvent.click(
+        screen.getByRole('button', { name: 'Xác nhận các dòng đã chọn' }),
+    );
     expect(onConfirm).toHaveBeenCalledWith([proposals[0]]);
 });
 

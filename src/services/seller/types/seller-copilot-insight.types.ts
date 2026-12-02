@@ -74,7 +74,27 @@ export interface SellerCopilotProductCatalogItemInsight {
     hasMoreVariants: boolean;
 }
 
+// Kết quả lọc xả hàng chỉ chứa snapshot để hiển thị và không mang ID xác nhận.
+export interface SellerCopilotClearanceSkippedInsight {
+    type: 'CLEARANCE_SKIPPED';
+    minimumPrice: number;
+    variants: Array<{
+        productId: string;
+        productName: string;
+        variantId: string;
+        variantName: string;
+        sku: string;
+        thumbnailUrl: string | null;
+        currentPrice: number | null;
+        reason:
+            | 'AT_OR_BELOW_FLOOR'
+            | 'PRICE_UNAVAILABLE'
+            | 'ROUNDED_TO_CURRENT';
+    }>;
+}
+
 export type SellerCopilotInsight =
+    | SellerCopilotClearanceSkippedInsight
     | {
           type: 'REVENUE_TREND';
           range: { from: string; to: string };

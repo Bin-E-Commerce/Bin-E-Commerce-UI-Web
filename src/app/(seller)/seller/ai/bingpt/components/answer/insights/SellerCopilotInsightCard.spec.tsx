@@ -2,6 +2,56 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import { SellerCopilotInsightCard } from '@/app/(seller)/seller/ai/bingpt/components/answer/insights/SellerCopilotInsightCard';
 
+// Card bị chặn hiển thị đúng từng biến thể, giá hiện tại và giá sàn, với lý do chung và không có nút ghi.
+it('renders a read-only product card for each skipped clearance SKU', () => {
+    render(
+        <SellerCopilotInsightCard
+            insight={{
+                type: 'CLEARANCE_SKIPPED',
+                minimumPrice: 150000,
+                variants: [
+                    {
+                        productId: 'shirt',
+                        productName: 'Áo thun',
+                        variantId: 'shirt-m',
+                        variantName: 'Đen / M',
+                        sku: 'SHOP-M',
+                        thumbnailUrl: 'https://cdn.example.com/shirt.jpg',
+                        currentPrice: 140000,
+                        reason: 'AT_OR_BELOW_FLOOR',
+                    },
+                    {
+                        productId: 'shirt',
+                        productName: 'Áo thun',
+                        variantId: 'shirt-l',
+                        variantName: 'Trắng / L',
+                        sku: 'SHOP-L',
+                        thumbnailUrl: null,
+                        currentPrice: 150000,
+                        reason: 'AT_OR_BELOW_FLOOR',
+                    },
+                ],
+            }}
+        />,
+    );
+
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+    expect(screen.getAllByRole('link', { name: 'Áo thun' })[0]).toHaveAttribute(
+        'href',
+        '/seller/products/shirt',
+    );
+    expect(screen.getByText('SKU SHOP-M')).toBeVisible();
+    expect(screen.getByText('140.000đ')).toBeVisible();
+    expect(screen.getAllByText('Giá sàn')).toHaveLength(2);
+    expect(
+        screen.getByText('Giá hiện tại bằng hoặc thấp hơn giá sàn.'),
+    ).toBeVisible();
+    expect(screen.queryByText('Giá đề xuất')).not.toBeInTheDocument();
+    expect(
+        screen.queryByRole('button', { name: /xác nhận/i }),
+    ).not.toBeInTheDocument();
+});
+
 // Card hiệu suất phải dẫn seller tới đúng product detail và hiển thị thumbnail đã scope từ dashboard.
 it('renders product performance with detail link and thumbnail', () => {
     // Arrange

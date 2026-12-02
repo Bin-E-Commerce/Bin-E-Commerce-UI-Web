@@ -181,6 +181,8 @@ export function SellerCopilotMessageList({
                                         key={`${message.id}-${index}`}
                                         className={
                                             insight.type === 'REVENUE_TREND' ||
+                                            insight.type ===
+                                                'CLEARANCE_SKIPPED' ||
                                             insight.type === 'SELLER_PROFILE' ||
                                             insight.type === 'ORDER_DETAILS' ||
                                             insight.type === 'RETURN_ORDERS' ||

@@ -13,6 +13,7 @@ import { SellerCopilotRevenueChart } from './revenue/SellerCopilotRevenueChart';
 import { SellerCopilotOrderDetailsCard } from './orders/SellerCopilotOrderDetailsCard';
 import { SellerCopilotProductCatalogCard } from './products/SellerCopilotProductCatalogCard';
 import { SellerCopilotStockSummaryCard } from './products/SellerCopilotStockSummaryCard';
+import { SellerCopilotClearanceSkippedCards } from './clearance/SellerCopilotClearanceSkippedCards';
 import type { SellerCopilotInsight } from '@/services/seller/types/seller-copilot-insight.types';
 
 interface SellerCopilotInsightCardProps {
@@ -24,6 +25,10 @@ export function SellerCopilotInsightCard({
     insight,
 }: SellerCopilotInsightCardProps) {
     const type = insight.type;
+
+    if (type === 'CLEARANCE_SKIPPED') {
+        return <SellerCopilotClearanceSkippedCards insight={insight} />;
+    }
 
     if (type === 'REVENUE_TREND') {
         return <SellerCopilotRevenueChart insight={insight} />;

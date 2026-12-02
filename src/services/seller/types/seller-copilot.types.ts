@@ -25,6 +25,8 @@ export type SellerCopilotActionPayload =
           minimumPrice?: number;
           priceRecommendation?: {
               kind: 'SLOW_MOVING_CLEARANCE';
+              sku?: string;
+              thumbnailUrl?: string | null;
               available: number;
               quantitySold: number;
               periodDays: 7 | 30 | 90;
@@ -55,7 +57,10 @@ export interface SellerCopilotActionProposal {
 
 // Mode do người bán chọn; mode chỉ xác định nguồn backend được phép gọi, không tự cấp quyền ghi dữ liệu.
 export type SellerCopilotInteractionMode =
-    'chat' | 'shop_data' | 'knowledge' | 'agent';
+    | 'chat'
+    | 'shop_data'
+    | 'knowledge'
+    | 'agent';
 
 export interface SellerCopilotCitation {
     id: string;
@@ -72,7 +77,10 @@ export interface SellerCopilotCitation {
 }
 
 export type SellerCapabilityStatus =
-    'SUPPORTED' | 'PARTIAL' | 'IN_DEVELOPMENT' | 'UNSUPPORTED';
+    | 'SUPPORTED'
+    | 'PARTIAL'
+    | 'IN_DEVELOPMENT'
+    | 'UNSUPPORTED';
 
 export type SellerCopilotAnswerStatus =
     | 'answered'
@@ -186,7 +194,10 @@ export type SellerCopilotStreamEvent =
     | {
           type: 'policy_notice';
           status:
-              'partial' | 'in_development' | 'unsupported' | 'provider_error';
+              | 'partial'
+              | 'in_development'
+              | 'unsupported'
+              | 'provider_error';
           message: string;
           topics: string[];
           suggestedPrompts: string[];

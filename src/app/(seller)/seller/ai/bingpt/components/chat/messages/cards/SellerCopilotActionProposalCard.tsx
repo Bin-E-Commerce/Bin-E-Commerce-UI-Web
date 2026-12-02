@@ -15,6 +15,8 @@ import { Button } from '@/components/ui/button';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Input } from '@/components/ui/input';
 import type { SellerCopilotActionProposalCardProps } from '@/app/(seller)/seller/ai/bingpt/types/chat/action-proposal-card.types';
+import { SellerCopilotClearancePrice } from '../../../answer/insights/clearance/SellerCopilotClearancePrice';
+import { SellerCopilotClearanceProductIdentity } from '../../../answer/insights/clearance/SellerCopilotClearanceProductIdentity';
 
 // Hiển thị preview theo từng SKU và yêu cầu seller chọn rõ khi một thao tác giá có nhiều mục tiêu.
 // Batch xả hàng cũng mặc định chưa chọn; các batch tồn kho giữ hành vi chọn sẵn để người bán xử lý nhanh.
@@ -105,7 +107,9 @@ export function SellerCopilotActionProposalCard({
                     </span>
                     <div>
                         <p className="font-semibold text-zinc-900">
-                            Đề xuất vận hành sản phẩm
+                            {hasSlowMovingClearance
+                                ? 'Đề xuất xả hàng'
+                                : 'Đề xuất vận hành sản phẩm'}
                         </p>
                         <p className="text-xs text-zinc-600">
                             {hasPendingProposals
@@ -136,6 +140,15 @@ export function SellerCopilotActionProposalCard({
             <div className="space-y-3 bg-zinc-50/60 p-3 sm:space-y-4 sm:p-4">
                 {proposals.map((proposal) => {
                     const payload = proposal.payload;
+                    // Chỉ preview có metadata xả hàng dùng bố cục giá trước/sau; sửa giá thông thường giữ phần trình bày cũ.
+                    const clearance =
+                        payload.kind === 'SET_VARIANT_PRICE' &&
+                        payload.priceRecommendation
+                            ? {
+                                  payload,
+                                  recommendation: payload.priceRecommendation,
+                              }
+                            : null;
                     // Màu trạng thái chỉ phản ánh kết quả trả về; pending vẫn giữ giao diện trung tính để nổi bật thao tác cần làm.
                     const statusTone =
                         proposal.status === 'completed'
@@ -222,17 +235,63 @@ export function SellerCopilotActionProposalCard({
                                                 />
                                                 {title}
                                             </span>
-                                            <p className="mt-2 break-words text-sm font-semibold leading-5 text-zinc-900">
-                                                {payload.productName}
-                                                {'variantName' in payload
-                                                    ? ` · ${payload.variantName}`
-                                                    : ''}
-                                            </p>
-                                            <p
-                                                className={`mt-2 inline-flex max-w-full rounded-lg px-3 py-2 text-xs leading-5 ${statusTone === 'success' ? 'bg-zinc-100 text-zinc-800' : statusTone === 'expired' ? 'bg-amber-50 text-amber-800' : statusTone === 'failed' ? 'bg-rose-50 text-rose-800' : 'bg-zinc-50 text-zinc-600'}`}
-                                            >
-                                                {detail}
-                                            </p>
+                                            {clearance ? (
+                                                <div className="mt-3 space-y-3">
+                                                    <SellerCopilotClearanceProductIdentity
+                                                        productId={
+                                                            clearance.payload
+                                                                .productId
+                                                        }
+                                                        productName={
+                                                            clearance.payload
+                                                                .productName
+                                                        }
+                                                        variantName={
+                                                            clearance.payload
+                                                                .variantName
+                                                        }
+                                                        sku={
+                                                            clearance
+                                                                .recommendation
+                                                                .sku
+                                                        }
+                                                        thumbnailUrl={
+                                                            clearance
+                                                                .recommendation
+                                                                .thumbnailUrl
+                                                        }
+                                                    />
+                                                    <SellerCopilotClearancePrice
+                                                        currentPrice={
+                                                            clearance.payload
+                                                                .expectedPrice
+                                                        }
+                                                        proposedPrice={
+                                                            clearance.payload
+                                                                .nextPrice
+                                                        }
+                                                        applied={
+                                                            proposal.status ===
+                                                            'completed'
+                                                        }
+                                                    />
+                                                </div>
+                                            ) : (
+                                                <>
+                                                    <p className="mt-2 break-words text-sm font-semibold leading-5 text-zinc-900">
+                                                        {payload.productName}
+                                                        {'variantName' in
+                                                        payload
+                                                            ? ` · ${payload.variantName}`
+                                                            : ''}
+                                                    </p>
+                                                    <p
+                                                        className={`mt-2 inline-flex max-w-full rounded-lg px-3 py-2 text-xs leading-5 ${statusTone === 'success' ? 'bg-zinc-100 text-zinc-800' : statusTone === 'expired' ? 'bg-amber-50 text-amber-800' : statusTone === 'failed' ? 'bg-rose-50 text-rose-800' : 'bg-zinc-50 text-zinc-600'}`}
+                                                    >
+                                                        {detail}
+                                                    </p>
+                                                </>
+                                            )}
                                             {proposal.status === 'processing' &&
                                             !proposal.resultMessage ? (
                                                 <p
@@ -298,6 +357,18 @@ export function SellerCopilotActionProposalCard({
                                                                 'vi-VN',
                                                             )}
                                                             đ
+                                                        </span>
+                                                    ) : null}
+                                                    {payload.nextPrice ===
+                                                        payload.minimumPrice &&
+                                                    payload.priceRecommendation
+                                                        .effectiveDiscountPercent <
+                                                        payload
+                                                            .priceRecommendation
+                                                            .requestedDiscountPercent ? (
+                                                        <span className="rounded-md bg-amber-50 px-2.5 py-1.5 font-medium text-amber-900">
+                                                            Đã giới hạn ở giá
+                                                            sàn
                                                         </span>
                                                     ) : null}
                                                 </div>
