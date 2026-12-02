@@ -5,16 +5,25 @@ import {
     Banknote,
     CircleDollarSign,
     Clock3,
+    Info,
     Landmark,
     Truck,
     WalletCards,
 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import {
+    Tooltip,
+    TooltipContent,
+    TooltipProvider,
+    TooltipTrigger,
+} from '@/components/ui/tooltip';
 import type { FinanceMetricsProps } from '../../types/dashboard/finance-dashboard.types';
 import { formatMoney } from '../../utils/format-finance-money';
 
 // Hiển thị snapshot admin với số dư seller dùng được và tiền hàng đang chờ tách riêng.
 // Component chỉ định dạng dữ liệu API, không tự tính số dư hoặc trộn tiền hoàn khách vào ví seller.
 // Nhãn và tiền chờ ở hai dòng riêng để số tiền dài không ép nhãn trong thẻ hẹp.
+// Giải thích điều kiện khả dụng nằm trong tooltip hỗ trợ hover/focus để thẻ giữ gọn.
 export function FinanceMetrics({ overview }: FinanceMetricsProps) {
     return (
         <section
@@ -99,14 +108,34 @@ export function FinanceMetrics({ overview }: FinanceMetricsProps) {
                                     className="mt-0.5 size-3.5 shrink-0"
                                     aria-hidden="true"
                                 />
-                                <span>Tiền hàng chờ hoàn tất</span>
+                                <span className="min-w-0 flex-1">
+                                    Tiền hàng chờ hoàn tất
+                                </span>
+                                <TooltipProvider>
+                                    <Tooltip>
+                                        <TooltipTrigger asChild>
+                                            <Button
+                                                type="button"
+                                                variant="ghost"
+                                                size="icon-xs"
+                                                className="-my-0.5 size-5 text-amber-700 hover:bg-amber-100 hover:text-amber-950"
+                                                aria-label="Điều kiện chuyển tiền hàng sang số dư khả dụng"
+                                            >
+                                                <Info
+                                                    className="size-3.5"
+                                                    aria-hidden="true"
+                                                />
+                                            </Button>
+                                        </TooltipTrigger>
+                                        <TooltipContent className="max-w-60">
+                                            Đơn hoàn tất mới chuyển sang khả
+                                            dụng; COD cần đối soát.
+                                        </TooltipContent>
+                                    </Tooltip>
+                                </TooltipProvider>
                             </div>
                             <p className="mt-1.5 text-base font-semibold leading-snug tracking-tight tabular-nums text-amber-950 [overflow-wrap:anywhere]">
                                 {formatMoney(metric.pendingSellerValue)}
-                            </p>
-                            <p className="mt-1.5 text-[10px] leading-4 text-zinc-500">
-                                Đơn hoàn tất mới chuyển sang khả dụng; COD cần
-                                đối soát.
                             </p>
                         </div>
                     ) : null}
