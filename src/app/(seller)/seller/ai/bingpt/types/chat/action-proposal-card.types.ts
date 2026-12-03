@@ -3,6 +3,7 @@ import type { SellerCopilotActionProposal } from '@/services/seller/types/seller
 
 export interface SellerCopilotActionProposalCardProps {
     proposals: SellerCopilotActionProposal[];
+    onCancel?: (proposalIds: string[]) => void;
     onConfirm: (proposals: SellerCopilotActionProposal[]) => void;
     onRevise: (
         proposal: SellerCopilotActionProposal,

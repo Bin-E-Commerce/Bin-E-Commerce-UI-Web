@@ -23,6 +23,7 @@ export function SellerCopilotInventoryActionCard({
         processing: 'Cần xác minh kết quả',
         completed: 'Đã cập nhật',
         failed: 'Không cập nhật được',
+        cancelled: 'Đã hủy',
         expired: 'Đề xuất đã hết hạn',
     }[proposal.status];
 

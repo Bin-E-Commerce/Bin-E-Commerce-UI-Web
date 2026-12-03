@@ -49,7 +49,13 @@ export interface SellerCopilotActionProposal {
     batchId: string;
     payload: SellerCopilotActionPayload;
     expiresAt: string;
-    status: 'pending' | 'processing' | 'completed' | 'failed' | 'expired';
+    status:
+        | 'pending'
+        | 'processing'
+        | 'completed'
+        | 'failed'
+        | 'cancelled'
+        | 'expired';
     resultMessage?: string;
     isConfirming?: boolean;
     isUpdating?: boolean;
@@ -57,10 +63,7 @@ export interface SellerCopilotActionProposal {
 
 // Mode do người bán chọn; mode chỉ xác định nguồn backend được phép gọi, không tự cấp quyền ghi dữ liệu.
 export type SellerCopilotInteractionMode =
-    | 'chat'
-    | 'shop_data'
-    | 'knowledge'
-    | 'agent';
+    'chat' | 'shop_data' | 'knowledge' | 'agent';
 
 export interface SellerCopilotCitation {
     id: string;
@@ -77,10 +80,7 @@ export interface SellerCopilotCitation {
 }
 
 export type SellerCapabilityStatus =
-    | 'SUPPORTED'
-    | 'PARTIAL'
-    | 'IN_DEVELOPMENT'
-    | 'UNSUPPORTED';
+    'SUPPORTED' | 'PARTIAL' | 'IN_DEVELOPMENT' | 'UNSUPPORTED';
 
 export type SellerCopilotAnswerStatus =
     | 'answered'
@@ -123,7 +123,8 @@ export interface SellerCopilotMessage {
             batchId?: string | null;
             payload: SellerCopilotActionPayload;
             expiresAt: string;
-            status?: 'pending' | 'processing' | 'completed' | 'failed';
+            status?:
+                'pending' | 'processing' | 'completed' | 'failed' | 'cancelled';
             result?: Record<string, unknown>;
         };
         actionProposals?: Array<{
@@ -131,7 +132,8 @@ export interface SellerCopilotMessage {
             batchId: string;
             payload: SellerCopilotActionPayload;
             expiresAt: string;
-            status?: 'pending' | 'processing' | 'completed' | 'failed';
+            status?:
+                'pending' | 'processing' | 'completed' | 'failed' | 'cancelled';
             result?: Record<string, unknown>;
         }>;
     } | null;
@@ -194,10 +196,7 @@ export type SellerCopilotStreamEvent =
     | {
           type: 'policy_notice';
           status:
-              | 'partial'
-              | 'in_development'
-              | 'unsupported'
-              | 'provider_error';
+              'partial' | 'in_development' | 'unsupported' | 'provider_error';
           message: string;
           topics: string[];
           suggestedPrompts: string[];

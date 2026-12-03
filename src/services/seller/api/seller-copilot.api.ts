@@ -282,6 +282,18 @@ export function confirmSellerCopilotActionBatch(
     );
 }
 
+// Gửi các ID cần hủy và chỉ công nhận những ID được máy chủ xác nhận đã hủy.
+export function cancelSellerCopilotActions(
+    proposalIds: string[],
+    accessToken: string,
+): Promise<{ cancelledIds: string[] }> {
+    return requestSellerCopilotJson('/seller/ai/copilot/actions/cancel-batch', {
+        accessToken,
+        method: 'POST',
+        body: JSON.stringify({ proposalIds }),
+    });
+}
+
 // Lưu target tồn đã chỉnh vào proposal pending để giá trị trong preview và giá trị được xác nhận luôn trùng khớp.
 export function reviseSellerCopilotInventoryProposal(
     proposalId: string,

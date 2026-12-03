@@ -213,6 +213,7 @@ export function useSellerCopilot() {
         sendMessage: streamController.sendMessage,
         confirmAction: streamController.confirmAction,
         confirmActions: streamController.confirmActions,
+        cancelActions: streamController.cancelActions,
         reviseAction: streamController.reviseAction,
         stop: streamController.stop,
         loadConversation,

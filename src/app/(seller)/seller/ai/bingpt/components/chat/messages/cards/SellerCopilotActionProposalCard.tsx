@@ -25,6 +25,7 @@ import { SellerCopilotClearanceProductIdentity } from '../../../answer/insights/
 export function SellerCopilotActionProposalCard({
     proposals,
     onConfirm,
+    onCancel,
     onRevise,
 }: SellerCopilotActionProposalCardProps) {
     const pendingIds = useMemo(
@@ -85,6 +86,9 @@ export function SellerCopilotActionProposalCard({
     const expiredCount = proposals.filter(
         (proposal) => proposal.status === 'expired',
     ).length;
+    const cancelledCount = proposals.filter(
+        (proposal) => proposal.status === 'cancelled',
+    ).length;
     const hasPendingProposals = confirmableIds.length > 0;
 
     // Chỉ batch cần checkbox; với một proposal, toàn bộ card chính là đối tượng đang được xác nhận.
@@ -119,7 +123,7 @@ export function SellerCopilotActionProposalCard({
                                     : `${pendingIds.length} thay đổi đang chờ xác nhận${completedCount ? ` · ${completedCount} đã áp dụng` : ''}${failedCount ? ` · ${failedCount} thất bại` : ''}${expiredCount ? ` · ${expiredCount} đã hết hạn` : ''}.`
                                 : completedCount === proposals.length
                                   ? `${completedCount} thay đổi đã được áp dụng thành công.`
-                                  : `${completedCount} đã áp dụng · ${failedCount} thất bại · ${expiredCount} đã hết hạn.`}
+                                  : `${completedCount} đã áp dụng · ${failedCount} thất bại · ${expiredCount} đã hết hạn · ${cancelledCount} đã hủy.`}
                         </p>
                     </div>
                 </div>
@@ -427,7 +431,10 @@ export function SellerCopilotActionProposalCard({
                                                     : proposal.status ===
                                                         'expired'
                                                       ? 'Đã hết hạn'
-                                                      : 'Thất bại'}
+                                                      : proposal.status ===
+                                                          'cancelled'
+                                                        ? 'Đã hủy'
+                                                        : 'Thất bại'}
                                             </span>
                                         )}
                                     </div>
@@ -518,6 +525,24 @@ export function SellerCopilotActionProposalCard({
                     );
                 })}
             </div>
+            {pendingIds.length > 0 && onCancel ? (
+                <div className="flex justify-end border-t border-zinc-100 px-4 py-3">
+                    <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={proposals.some(
+                            (proposal) =>
+                                proposal.isConfirming || proposal.isUpdating,
+                        )}
+                        onClick={() => onCancel(pendingIds)}
+                    >
+                        {pendingIds.length === 1
+                            ? 'Hủy đề xuất'
+                            : 'Hủy tất cả đề xuất đang chờ'}
+                    </Button>
+                </div>
+            ) : null}
             {confirmableIds.length > 1 ? (
                 <div className="flex flex-col gap-3 border-t border-zinc-100 bg-zinc-50/80 px-4 py-3 text-xs text-zinc-500 sm:flex-row sm:items-center sm:justify-between">
                     <span>

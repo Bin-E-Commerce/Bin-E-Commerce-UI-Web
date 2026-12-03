@@ -36,7 +36,13 @@ export interface SellerCopilotChatMessage {
         currentAvailable: number;
         nextAvailable: number;
         expiresAt: string;
-        status: 'pending' | 'processing' | 'completed' | 'failed' | 'expired';
+        status:
+            | 'pending'
+            | 'processing'
+            | 'completed'
+            | 'failed'
+            | 'cancelled'
+            | 'expired';
         resultMessage?: string;
         isConfirming?: boolean;
     };

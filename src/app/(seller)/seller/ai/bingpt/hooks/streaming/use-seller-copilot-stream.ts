@@ -9,6 +9,7 @@ import {
     type SetStateAction,
 } from 'react';
 import {
+    cancelSellerCopilotActions,
     confirmSellerCopilotActionBatch,
     confirmSellerCopilotInventoryAction,
     reviseSellerCopilotInventoryProposal,
@@ -48,6 +49,10 @@ export interface SellerCopilotStreamController {
     confirmActions: (
         assistantMessageId: string,
         proposals: SellerCopilotChatMessage['actionProposals'],
+    ) => Promise<void>;
+    cancelActions: (
+        assistantMessageId: string,
+        proposalIds: string[],
     ) => Promise<void>;
     reviseAction: (
         assistantMessageId: string,
@@ -658,6 +663,60 @@ export function useSellerCopilotStream({
         [accessToken, setMessages],
     );
 
+    // Đợi kết quả hủy từ máy chủ trước khi cập nhật card; dùng chung khóa phía client với xác nhận.
+    // Nếu hủy một phần hoặc mất kết nối, giữ trạng thái các dòng chưa xác minh để seller có thể thử lại.
+    const cancelActions = useCallback(
+        async (assistantMessageId: string, proposalIds: string[]) => {
+            if (
+                !accessToken ||
+                !proposalIds.length ||
+                confirmingProposalIdRef.current
+            )
+                return;
+            confirmingProposalIdRef.current = proposalIds[0];
+            setError(undefined);
+            try {
+                const { cancelledIds } = await cancelSellerCopilotActions(
+                    proposalIds,
+                    accessToken,
+                );
+                setMessages((current) =>
+                    current.map((item) =>
+                        item.id === assistantMessageId
+                            ? {
+                                  ...item,
+                                  actionProposals: item.actionProposals?.map(
+                                      (proposal) =>
+                                          cancelledIds.includes(
+                                              proposal.proposalId,
+                                          )
+                                              ? {
+                                                    ...proposal,
+                                                    status: 'cancelled',
+                                                    resultMessage: undefined,
+                                                }
+                                              : proposal,
+                                  ),
+                              }
+                            : item,
+                    ),
+                );
+                if (cancelledIds.length < proposalIds.length) {
+                    setError(
+                        'Một số đề xuất không còn chờ xác nhận. Mở lại cuộc trò chuyện để kiểm tra trạng thái.',
+                    );
+                }
+            } catch {
+                setError(
+                    'Chưa nhận được kết quả hủy đề xuất. Bạn có thể thử lại.',
+                );
+            } finally {
+                confirmingProposalIdRef.current = null;
+            }
+        },
+        [accessToken, setError, setMessages],
+    );
+
     // Lưu chỉnh sửa target về server trước khi cho xác nhận để UI không thể ghi một giá trị khác với proposal đã persist.
     const reviseAction = useCallback(
         async (
@@ -781,6 +840,7 @@ export function useSellerCopilotStream({
         resetStreaming,
         confirmAction,
         confirmActions,
+        cancelActions,
         reviseAction,
     };
 }

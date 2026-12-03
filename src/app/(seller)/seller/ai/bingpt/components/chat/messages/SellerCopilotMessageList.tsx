@@ -22,6 +22,7 @@ interface SellerCopilotMessageListProps {
         messageId: string,
         proposal: NonNullable<SellerCopilotChatMessage['actionProposal']>,
     ) => void;
+    onCancelActions?: (messageId: string, proposalIds: string[]) => void;
     onConfirmActions: (
         messageId: string,
         proposals: SellerCopilotActionProposal[],
@@ -41,6 +42,7 @@ export function SellerCopilotMessageList({
     onSendMessage,
     onConfirmAction,
     onConfirmActions,
+    onCancelActions,
     onReviseAction,
 }: SellerCopilotMessageListProps) {
     return (
@@ -122,6 +124,10 @@ export function SellerCopilotMessageList({
                         message.actionProposals?.length ? (
                             <SellerCopilotActionProposalCard
                                 proposals={message.actionProposals}
+                                onCancel={
+                                    onCancelActions &&
+                                    ((ids) => onCancelActions(message.id, ids))
+                                }
                                 onConfirm={(proposals) =>
                                     onConfirmActions(message.id, proposals)
                                 }

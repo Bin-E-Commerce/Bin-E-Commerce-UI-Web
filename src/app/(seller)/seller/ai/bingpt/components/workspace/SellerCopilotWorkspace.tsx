@@ -57,6 +57,7 @@ export default function SellerCopilotWorkspace({
         sendMessage,
         confirmAction,
         confirmActions,
+        cancelActions,
         reviseAction,
         stop,
         loadConversation,
@@ -361,6 +362,9 @@ export default function SellerCopilotWorkspace({
                                 onSendMessage={handleSendMessage}
                                 onConfirmAction={(messageId, proposal) =>
                                     void confirmAction(messageId, proposal)
+                                }
+                                onCancelActions={(messageId, ids) =>
+                                    void cancelActions(messageId, ids)
                                 }
                                 onConfirmActions={(messageId, proposals) =>
                                     void confirmActions(messageId, proposals)
