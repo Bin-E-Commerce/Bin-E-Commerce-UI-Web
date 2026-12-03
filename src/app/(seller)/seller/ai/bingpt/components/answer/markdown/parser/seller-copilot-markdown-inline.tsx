@@ -25,7 +25,7 @@ export function normalizeSellerCopilotDisplayContent(content: string): string {
                     // Chỉ xử lý ngoài fenced code để không làm sai ví dụ code hoặc nội dung cần giữ nguyên ký tự escape.
                     .replace(/\\r\\n|\\n/gu, '\n')
                     .replace(
-                        /`?(READY|NO_PICKUP_ADDRESS|NO_DEFAULT_PICKUP_ADDRESS|INCOMPLETE_PICKUP_ADDRESS|SHIPPING_DISABLED)`?/gu,
+                        /(?<![\w])`?(READY|NO_PICKUP_ADDRESS|NO_DEFAULT_PICKUP_ADDRESS|INCOMPLETE_PICKUP_ADDRESS|SHIPPING_DISABLED)\b`?/gu,
                         (token) => {
                             const code = token.replace(/`/gu, '');
                             return SELLER_READINESS_LABELS[code] ?? token;
@@ -59,7 +59,7 @@ export function renderInlineMarkdownLine(
     keyPrefix: string,
 ): ReactNode[] {
     const tokenPattern =
-        /(\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`|\*[^*\n]+\*|_[^_\n]+_)/g;
+        /(\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`|\*[^*\n]+\*|(?<![\w])_[^_\n]+_(?![\w]))/g;
     const nodes: ReactNode[] = [];
     let lastIndex = 0;
     let tokenIndex = 0;

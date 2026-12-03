@@ -1,5 +1,5 @@
 // Kiểm tra badge tên file gom citation trùng và không hiển thị đường dẫn mục.
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import type { SellerCopilotCitation } from '@/services/seller/types/seller-copilot.types';
 import { SellerCopilotSources } from './SellerCopilotSources';
 
@@ -33,13 +33,17 @@ it('shows one source filename badge and omits retrieved sections', () => {
     const source = screen.getByLabelText('Nguồn thông tin');
     expect(source).toHaveTextContent('Nguồn:');
     expect(screen.getAllByText(title)).toHaveLength(1);
-    expect(screen.getByText(title).parentElement).toHaveClass('rounded-md');
+    expect(screen.getByRole('button', { name: title })).toBeEnabled();
     expect(source).not.toHaveTextContent('Các khoản phí trong checkout');
     expect(source).not.toHaveTextContent('Ghi nhận tiền thu hộ');
     expect(
         screen.queryByRole('region', { name: 'Tài liệu tham khảo' }),
     ).not.toBeInTheDocument();
     expect(screen.queryByText('1 tài liệu')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: title }));
+    expect(screen.getByRole('dialog', { name: title })).toHaveTextContent(
+        'Các khoản phí trong checkout',
+    );
 });
 
 // Citation lịch sử chỉ có label vẫn rút đúng tên tài liệu cho badge.
@@ -59,6 +63,6 @@ it('keeps a readable filename badge when only a legacy label is available', () =
 
     // Assert
     const source = screen.getByLabelText('Nguồn thông tin');
-    expect(screen.getByText(title).parentElement).toHaveClass('rounded-md');
+    expect(screen.getByRole('button', { name: title })).toBeEnabled();
     expect(source).not.toHaveTextContent('Điều kiện đổi trả');
 });
